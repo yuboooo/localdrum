@@ -161,15 +161,13 @@ localdrum path                          where takes and settings live
     (semi-adaptive NMF on the drum stem), which is clearly weaker.
   - `ChartCleanup` (Swift) then writes it down like a drummer would: snapped to the song's beat, one hi-hat state
     per slot, two hands and two feet, bars of the same groove made consistent.
-- **Drum sound** — charts and your versions are rendered with a multi-sampled acoustic kit, *Virtuosity Drums*
-  (Versilian Studios, CC0), the full program: every velocity layer and round robin with the kit's own velocity
-  curves, all its mics (kick, snare, overheads, room) at the author's levels, the hi-hat opened and closed by its
-  pedal and choked, each hit lined up on its attack. The kick gets its own channel, as on a produced record: the
-  samples have little below 60 Hz, so it is EQ'd (less boom and box, more attack) and layered with a short sub
-  sine — otherwise it vanishes under the bass. Drums play on the kit's own keys (its rimshot, its two toms). Then a drum bus (low shelf, a
-  400 Hz dip, air, glue compression). A one-time download of about
-  1.2 GB (**Settings › Sound › Drum sound**, or `scripts/install-drumkit.sh`); without it, the Mac's basic drum
-  sounds. localdrum reads the kit's SFZ files itself (`SFZ.swift`, `KitSampler.swift`).
+- **Drum sound** — charts and your versions are rendered through a drum instrument plugin (Audio Unit) you
+  install, like the produced kits in GarageBand or Logic: pick it in **Settings › Sound › Drum sound**, and
+  **Open…** shows the plugin's own window to choose its kit and mix (kept per plugin in
+  `~/.config/localdrum/plugins/`). Drums are sent on the General MIDI drum map (the rim as the rimshot, 40), with your velocities leveled per drum —
+  e-kit pads report softer hits than a drummer plays, so your strong hits become full hits, dynamics kept (`Dynamics.swift`);
+  rendering is offline, faster than real time, and redone when the plugin or its settings change. Without a
+  plugin: the Mac's basic drum sounds (`PluginDrums.swift`, `ChartRenderer.swift`).
 - **Kit sounds** (optional) — macOS's built-in General MIDI drum kit through `AVAudioUnitSampler`.
 
 ## Developing

@@ -29,6 +29,8 @@ public struct Settings: Codable, Sendable, Equatable {
     public var accentFirstBeat = true
     /// play the kit through the Mac too (most players listen to the drum module instead)
     public var playKitSounds = false
+    /// the instrument plugin (Audio Unit) that plays charts and takes; nil: the Mac's basic drum sounds
+    public var drumPlugin: PluginRef?
     public var recordVideo = false
     public var cameraID: String?
     public var microphoneID: String?
@@ -64,6 +66,7 @@ public struct Settings: Codable, Sendable, Equatable {
         clickVolume = (try? c.decodeIfPresent(Double.self, forKey: .clickVolume)) ?? d.clickVolume
         accentFirstBeat = (try? c.decodeIfPresent(Bool.self, forKey: .accentFirstBeat)) ?? d.accentFirstBeat
         playKitSounds = (try? c.decodeIfPresent(Bool.self, forKey: .playKitSounds)) ?? d.playKitSounds
+        drumPlugin = try? c.decodeIfPresent(PluginRef.self, forKey: .drumPlugin)
         recordVideo = (try? c.decodeIfPresent(Bool.self, forKey: .recordVideo)) ?? d.recordVideo
         cameraID = try? c.decodeIfPresent(String.self, forKey: .cameraID)
         microphoneID = try? c.decodeIfPresent(String.self, forKey: .microphoneID)
@@ -89,4 +92,22 @@ public struct Settings: Codable, Sendable, Equatable {
         e.outputFormatting = [.prettyPrinted, .sortedKeys]
         try e.encode(self).write(to: url, options: .atomic)
     }
+}
+
+/// An installed Audio Unit, by its component code (type, subtype, manufacturer) and the names it shows.
+public struct PluginRef: Codable, Sendable, Hashable {
+    public var type: UInt32
+    public var subType: UInt32
+    public var manufacturer: UInt32
+    public var name: String
+    public var manufacturerName: String
+    public init(type: UInt32, subType: UInt32, manufacturer: UInt32, name: String, manufacturerName: String) {
+        self.type = type
+        self.subType = subType
+        self.manufacturer = manufacturer
+        self.name = name
+        self.manufacturerName = manufacturerName
+    }
+    /// a file-name-safe id
+    public var id: String { [type, subType, manufacturer].map { String($0, radix: 16) }.joined(separator: "-") }
 }

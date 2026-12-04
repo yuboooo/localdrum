@@ -9,7 +9,7 @@
 - `localdrum` CLI (list / analyze / export); localcut hand-off files
 - Songs: what Spotify plays; takes on song time; chart versions from your takes with per-bar accept / reject,
   revert; trouble spots; looped exercises (speed, hands / feet), scored per pass
-- Sampled acoustic kit (Virtuosity Drums, CC0) for charts and versions; SFZ reader + offline sampler
+- Drum sound from the user's instrument plugin (Audio Unit), rendered offline; its window and settings kept
 - Takes recorded in the song player, corrected (latency, lean, chart snap, cleanup); listen to / export your version
   (as played or tightened)
 - Drum notation (VexFlow) and chart playback through the kit (MIDI out) or the Mac, alone or with the song
@@ -41,4 +41,6 @@
 - [ ] localcut side: read `<stem>_drums.json` (sidecar in `work/drums/`), FCPXML markers for bars / misses,
       "cut lands on a hit" check, best-take picking
 - [ ] Agent skill (`skill/SKILL.md`) once the CLI settles
+- [ ] Live kit sounds on the Mac through the drum plugin (now: the basic GM kit)
+- [ ] Per-plugin key maps (user files) for plugins that aren't General MIDI
 - [ ] iPad version (same LocaldrumKit)

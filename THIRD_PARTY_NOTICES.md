@@ -45,7 +45,5 @@ only.** localdrum calls it if installed; it is not part of localdrum and not cov
 - Standard MIDI File format — MIDI Manufacturers Association, Standard MIDI Files 1.0.
 
 ## Sounds
-- **Virtuosity Drums** by Versilian Studios — CC0 1.0 (public domain), https://github.com/sfzinstruments/virtuosity_drums.
-  Downloaded on request by `scripts/install-drumkit.sh`; not bundled.
 - The Mac's built-in General MIDI sound bank (`gs_instruments.dls`), loaded from the system at run time, when the
   kit above isn't installed.

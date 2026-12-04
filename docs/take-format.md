@@ -38,8 +38,8 @@ All times are **seconds since the take started**, on one clock (the Mac's host c
 A new segment starts when the song jumps (seek) or pauses. `offset` already includes the user's *song delay*.
 `rate` (optional, default 1): song seconds per take second — below 1 for takes recorded with the song slowed down
 (song time = take time · rate + offset). Takes recorded in the song player have their hits already shifted by the
-Mac's output latency (the song is heard that much late). In their folder: `my-drums.caf` / `my-drums-tight.caf`
-(the take rendered, a cache) and `my-version.m4a` / `my-version-tightened.m4a` (exports).
+Mac's output latency (the song is heard that much late). In their folder: `my-drums-aligned-v2-<sound>.caf` /
+`my-drums-tight-v2-<sound>.caf` (the take rendered, a cache) and `my-version.m4a` / `my-version-tightened.m4a` (exports).
 `video.start` is the take time of the video's first frame: **video time = take time − video.start**.
 
 Pieces: `kick snare snareRim hihatClosed hihatOpen hihatPedal tom1 tom2 tom3 tom4 crash crash2 ride rideBell
@@ -95,7 +95,12 @@ Recorded while the song played (or imported from a file), time 0 = song start. W
 everything else. Written when the chart is made (or, for older songs, when the song is opened); kept with the
 recording.
 
-### `chart-vNNN.caf` — a chart version rendered to audio (ALAC, Mac GM drum kit); a cache, safe to delete
+### `chart-vNNN-<notes>-<sound>.caf`, `mychart-…` — a chart version rendered to audio (ALAC); a cache, safe to delete
+
+`<notes>` hashes the chart's notes; `<sound>` is `gm-l` (the Mac's basic kit) or `au-<hash>-l` (the drum plugin and its
+settings), so another sound or other plugin settings render anew. The plugin's settings themselves are
+`~/.config/localdrum/plugins/<type-subtype-manufacturer>.plist` (the Audio Unit's own state), and
+`settings.json` › `drumPlugin` says which plugin (`type`, `subType`, `manufacturer` codes, `name`).
 
 ### `audio.json` — schema `localdrum.audiochart/1` (hits found in the recording)
 ```jsonc

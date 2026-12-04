@@ -174,7 +174,7 @@ final class ChartPlayer {
 
     /// Load a song and its chart (keeps position if it's the same song).
     /// which chart is loaded (rendered audio is cached per chart and version)
-    @ObservationIgnored private(set) var line: SongLibrary.Line = .song
+    private(set) var line: SongLibrary.Line = .song          // observed: the "You hear …" line names it
 
     func load(song: Song, chart: Chart, folder: SongFolder, kit: KitMap, line: SongLibrary.Line = .song) {
         let same = songID == song.id && self.line == line && self.chart?.version == chart.version && self.chart?.notes == chart.notes

@@ -2,10 +2,10 @@ import AVFoundation
 import AudioToolbox
 import LocaldrumKit
 
-/// Renders a chart to an audio file with the Mac's General MIDI drum kit (offline, faster than real time), so it
+/// Renders a chart to an audio file with the drum plugin, or the Mac's General MIDI drum kit (offline, faster than real time), so it
 /// can play sample-locked with the song's recording. Cached per chart version in the song folder
 /// (`chart-v001.caf`; derived — safe to delete).
-enum ChartRenderer {
+@MainActor enum ChartRenderer {
     /// Cached per chart *content* (not just its version: the song's v1 and my v1 are different charts).
     static func file(for chart: Chart, in folder: SongFolder, mine: Bool = false) -> URL {
         var h: UInt64 = 1469598103934665603                      // FNV-1a over the notes
@@ -23,17 +23,15 @@ enum ChartRenderer {
         return render(events, duration: song.duration, to: url)
     }
 
-    /// Which sound renders: the installed multi-sampled kit, else the Mac's General MIDI kit.
-    static var soundName: String { KitSampler.shared != nil ? KitSampler.kitName : "Mac drum sounds" }
-    /// a tag in cache file names, so a newly installed kit re-renders
-    static var soundTag: String { KitSampler.shared != nil ? "vd4" : "gm" }
+    /// Which sound renders: the chosen drum plugin once it's ready, else the Mac's General MIDI kit.
+    static var soundName: String { PluginDrums.shared.status == .ready ? PluginDrums.shared.ref?.name ?? "Plugin" : "Mac drum sounds" }
+    /// a tag in cache file names: another plugin, or other plugin settings, re-render
+    static var soundTag: String { PluginDrums.shared.status == .ready ? PluginDrums.shared.tag + "-l" : "gm-l" }   // -l: velocities leveled
 
-    /// Hits (song seconds, drum, velocity) → audio file — with the installed kit if there is one.
-    static func render(_ hits: [(Double, DrumPiece, Int)], duration: Double, to url: URL) -> URL? {
-        if let kit = KitSampler.shared {
-            let ev = hits.map { (t: $0.0, note: KitSampler.note(for: $0.1), velocity: $0.2) }
-            return kit.render(ev, duration: duration, to: url)
-        }
+    /// Hits (song seconds, drum, velocity) → audio file — with the drum plugin if one is ready.
+    static func render(_ played: [(Double, DrumPiece, Int)], duration: Double, to url: URL) -> URL? {
+        let hits = Dynamics.leveled(played)                           // e-kit velocities → as a drummer plays
+        if let out = PluginDrums.shared.render(hits, duration: duration, to: url) { return out }
         return renderGM(hits, duration: duration, to: url)
     }
 

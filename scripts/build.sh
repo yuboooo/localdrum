@@ -5,7 +5,7 @@
 #   scripts/build.sh --open       build and open
 set -e
 cd "$(dirname "$0")/.."
-VERSION=0.5.0
+VERSION=0.6.0
 swift build -c release
 APP=build/localdrum.app
 mkdir -p build && touch build/.metadata_never_index      # keep the build copy out of Spotlight / Launchpad
@@ -26,7 +26,6 @@ mkdir -p "$APP/Contents/Resources/transcriber"                                  
 cp transcriber/localdrum_transcribe.py transcriber/requirements.txt "$APP/Contents/Resources/transcriber/"
 cp scripts/install-transcriber.sh "$APP/Contents/Resources/transcriber/install.sh"
 cp -R Resources/notation "$APP/Contents/Resources/notation"                     # drum notation (VexFlow, MIT)
-mkdir -p "$APP/Contents/Resources/kits" && cp scripts/install-drumkit.sh "$APP/Contents/Resources/kits/"   # sampled kit, on demand
 cp LICENSE "$APP/Contents/Resources/LICENSE.txt"
 cp THIRD_PARTY_NOTICES.md "$APP/Contents/Resources/THIRD_PARTY_NOTICES.md"
 {
