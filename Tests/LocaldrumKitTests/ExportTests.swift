@@ -84,3 +84,14 @@ import Testing
     #expect(hv.min()! > 50 && hv.min()! < hv.max()!)       // the rest louder, still softer than the accents
     #expect(kv.allSatisfy { $0 == 120 })                   // never softened
 }
+
+@Test func pluginKeysOverrideGeneralMIDI() throws {
+    let url = FileManager.default.temporaryDirectory.appending(path: "ld-keys-\(UUID().uuidString).json")
+    try #"{"name": "test", "keys": {"hihatClosed": 66, "ride": 200, "cowbell": 56}}"#.write(to: url, atomically: true, encoding: .utf8)
+    let map = PluginKeys.load(url)
+    #expect(map[.hihatClosed] == 66)          // overridden
+    #expect(map[.ride] == 51)                 // out of range: GM kept
+    #expect(map[.kick] == 36)                 // not listed: GM
+    #expect(PluginKeys.load(URL(filePath: "/nonexistent")) == PluginKeys.generalMIDI)
+    try? FileManager.default.removeItem(at: url)
+}

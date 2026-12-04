@@ -14,7 +14,7 @@
   calibration, exercises), `AudioEngine` (metronome + kit sounds), `MIDIInput` (SwiftMIDI), `Camera` (capture →
   AVAssetWriter), `NowPlaying` (Spotify's scripting interface: track + position only), `AppAudioTap` (Core Audio
   process tap of the music app), `ChartMaker` (pieces of the song → chart maker process → `SongLibrary.addAudio`),
-  `PluginDrums` (the user's drum instrument plugin, rendered offline), `ChartPlayer` (chart playback; with the recording the drums are pre-rendered by `ChartRenderer` and played on the
+  `PluginDrums` (the user's drum instrument plugin, rendered offline; key maps in `PluginKeys`, velocities in `Dynamics`), `ChartPlayer` (chart playback; with the recording the drums are pre-rendered by `ChartRenderer` and played on the
   same audio timeline — never schedule them with timers against a recording), MIDI out to the kit,
   `Transport` (song player UI: waveform scrubber, loop, speed, mix), `NotationView` (WKWebView + `Resources/notation/notation.html`, VexFlow), views (`PracticeView`,
   `TakeView`, `SongView`, `KitView`, `SettingsView`).
@@ -22,7 +22,7 @@
   ADTOF hits (or the built-in NMF finder) in `localdrum_transcribe.py` (`--serve` for the app), `evaluate.py`
   (F1 against a truth file — smoke tests only), `tune.py` (dev tool for the built-in finder). `scripts/render-test-song.swift` renders test songs with known drums.
 - `Tests/LocaldrumKitTests/` — Swift Testing. `scripts/build.sh` — app bundle. `scripts/fake-kit.swift` — virtual kit.
-- `docs/take-format.md` — every file format.
+- `docs/take-format.md` — every file format. `docs/drum-sound.md` — the drum plugin SOP (players and agents).
 
 ## Rules
 - **One clock.** Hits (MIDI host timestamps), clicks (render host time + device latency) and video (first frame,
@@ -76,6 +76,7 @@ T=$(mktemp -d); swift scripts/fake-kit.swift 120 10 & LOCALDRUM_TAKES=$T LOCALDR
 `LOCALDRUM_SHOW=song:<folder>`; an auto-recorded take is never saved. Never let a test write into the user's
 library.
 `LOCALDRUM_SELFTEST_PLUGIN=<name>` (with a temporary `LOCALDRUM_HOME`) loads that drum plugin, reports what it
-looks like, renders every drum once to `/tmp/ld-plugin.caf` and quits (`…_WINDOW=1` also opens its window).
+looks like, renders every drum once to `/tmp/ld-plugin.caf` and quits (`…_WINDOW=1` also opens its window,
+`…_SCAN=1` plays every key) — see docs/drum-sound.md › For agents.
 For UI changes, look at it: `LOCALDRUM_SHOW=kit|latest|song|exercise` opens a page at launch;
 `LOCALDRUM_FIXTURE_DIR=<dir> swift test --filter writeDemoLibraryIfAsked` writes a demo song library to open.

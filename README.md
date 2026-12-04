@@ -8,7 +8,7 @@ MIDI, the click and the camera are captured on the same clock, so clicking any h
 Takes hand off to localcut (a companion local video editor) for editing drum videos cut to what you actually
 played.
 
-> Status: 0.3 — early. macOS 26+ on Apple Silicon. GPL-3.0.
+> Status: 0.6 — early. macOS 26+ on Apple Silicon. GPL-3.0.
 
 ## What it does
 - **Live timing** — lanes per drum (crash, ride, hi-hat, toms, snare, kick), each hit coloured green / orange / red
@@ -92,6 +92,10 @@ Charts from songs need a one-time setup of the chart maker (about 1 GB: Demucs, 
 their own environment under `~/.local/share/localdrum/transcriber`; ADTOF is for non-commercial use): **Settings › Charts › Set Up…**, or
 `scripts/install-transcriber.sh`. It needs [uv](https://docs.astral.sh/uv/) (`brew install uv`).
 
+For good drum sound, install a drum instrument plugin (Audio Unit). Free ones work, e.g. Steven Slate Drums Free
+or MT Power Drum Kit 2. Pick it in **Settings › Sound › Drum sound** and load a kit in its window
+(**Open…**). Step by step, and what to do when a drum stays silent: [docs/drum-sound.md](docs/drum-sound.md).
+
 macOS asks once for each: the camera and microphone (when you turn the camera on), reading what Spotify is playing
 (the song and its position), *System Audio Recording* (to record the song for its chart), and notifications (to say
 a chart is ready).
@@ -125,7 +129,8 @@ localdrum path                          where takes and settings live
   `recording-partial.*` while unfinished), `stem-drums.m4a` / `stem-music.m4a` (the song split into its drums and
   the rest), `audio.json` (hits found in it), `charts/v001.json`… (chart versions),
   `proposals.json` (changes to review).
-- Settings: `~/.config/localdrum/settings.json` (set `LOCALDRUM_HOME` to change).
+- Settings: `~/.config/localdrum/settings.json` (set `LOCALDRUM_HOME` to change); the drum plugin's settings and
+  keys: `~/.config/localdrum/plugins/`.
 - File formats: [docs/take-format.md](docs/take-format.md).
 
 ## With localcut
@@ -161,13 +166,17 @@ localdrum path                          where takes and settings live
     (semi-adaptive NMF on the drum stem), which is clearly weaker.
   - `ChartCleanup` (Swift) then writes it down like a drummer would: snapped to the song's beat, one hi-hat state
     per slot, two hands and two feet, bars of the same groove made consistent.
-- **Drum sound** — charts and your versions are rendered through a drum instrument plugin (Audio Unit) you
-  install, like the produced kits in GarageBand or Logic: pick it in **Settings › Sound › Drum sound**, and
-  **Open…** shows the plugin's own window to choose its kit and mix (kept per plugin in
-  `~/.config/localdrum/plugins/`). Drums are sent on the General MIDI drum map (the rim as the rimshot, 40), with your velocities leveled per drum —
-  e-kit pads report softer hits than a drummer plays, so your strong hits become full hits, dynamics kept (`Dynamics.swift`);
-  rendering is offline, faster than real time, and redone when the plugin or its settings change. Without a
-  plugin: the Mac's basic drum sounds (`PluginDrums.swift`, `ChartRenderer.swift`).
+- **Drum sound** — charts and your takes are rendered offline, faster than real time, through a drum instrument
+  plugin (Audio Unit) you install, like the produced kits in GarageBand or Logic. **Open…** shows the plugin's own
+  window for its kit and mix (kept per plugin in `~/.config/localdrum/plugins/<id>.plist`).
+  - **Keys:** drums are sent on the General MIDI map (the rim as the rimshot, 40); a plugin that differs gets a
+    keys file (`<id>.keys.json`).
+  - **Check:** localdrum plays every drum after loading and lists any that stay silent.
+  - **Velocities:** leveled per drum, because e-kit pads read soft (`Dynamics.swift`).
+  - **Re-rendering:** done when the plugin, its settings or its keys change.
+  - **Without a plugin:** the Mac's basic drums.
+
+  See [docs/drum-sound.md](docs/drum-sound.md) (`PluginDrums.swift`, `PluginKeys.swift`, `ChartRenderer.swift`).
 - **Kit sounds** (optional) — macOS's built-in General MIDI drum kit through `AVAudioUnitSampler`.
 
 ## Developing
