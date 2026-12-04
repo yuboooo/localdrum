@@ -6,8 +6,11 @@ import LocaldrumKit
 /// can play sample-locked with the song's recording. Cached per chart version in the song folder
 /// (`chart-v001.caf`; derived — safe to delete).
 enum ChartRenderer {
+    /// Cached per chart *content* (not just its version: the song's v1 and my v1 are different charts).
     static func file(for chart: Chart, in folder: SongFolder, mine: Bool = false) -> URL {
-        folder.url.appending(path: String(format: mine ? "mychart-v%03d-%@.caf" : "chart-v%03d-%@.caf", chart.version, soundTag))
+        var h: UInt64 = 1469598103934665603                      // FNV-1a over the notes
+        for b in chart.notes.map(\.key).joined(separator: ",").utf8 { h = (h ^ UInt64(b)) &* 1099511628211 }
+        return folder.url.appending(path: "\(mine ? "mychart" : "chart")-v\(String(format: "%03d", chart.version))-\(String(h, radix: 36))-\(soundTag).caf")
     }
 
     /// The rendered chart (rendering it first if needed). Drafts (version 0) are rendered to a temporary file.
