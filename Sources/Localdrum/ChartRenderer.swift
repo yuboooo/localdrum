@@ -26,7 +26,7 @@ enum ChartRenderer {
     /// Which sound renders: the installed multi-sampled kit, else the Mac's General MIDI kit.
     static var soundName: String { KitSampler.shared != nil ? KitSampler.kitName : "Mac drum sounds" }
     /// a tag in cache file names, so a newly installed kit re-renders
-    static var soundTag: String { KitSampler.shared != nil ? "vd2" : "gm" }
+    static var soundTag: String { KitSampler.shared != nil ? "vd3" : "gm" }
 
     /// Hits (song seconds, drum, velocity) → audio file — with the installed kit if there is one.
     static func render(_ hits: [(Double, DrumPiece, Int)], duration: Double, to url: URL) -> URL? {
