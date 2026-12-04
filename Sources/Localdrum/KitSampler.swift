@@ -64,6 +64,8 @@ final class KitSampler: @unchecked Sendable {
     func render(_ hits: [(t: Double, note: Int, velocity: Int)], duration: Double, to url: URL) -> URL? {
         let frames = Int((duration + 3) * rate)
         var L = [Float](repeating: 0, count: frames), R = [Float](repeating: 0, count: frames)
+        // the kick gets its own channel (EQ and a beater click, as on a produced kit), mixed in before the drum bus
+        var KL = [Float](repeating: 0, count: frames), KR = [Float](repeating: 0, count: frames)
         var counters: [Int: Int] = [:]
         // sounding voices that a later hit may cut (off_by)
         var chokeable: [(offBy: Int, start: Int, end: Int, l: [Float], r: [Float], gain: Float)] = []
@@ -87,11 +89,17 @@ final class KitSampler: @unchecked Sendable {
             let loaded = regions.compactMap { r in sample(r.sample).map { (r, $0) } }
             let shift = loaded.map { lead($0.0.sample) }.min() ?? 0
             let at = max(0, start - shift)
+            let isKick = h.note == 35 || h.note == 36
             for (reg, s) in loaded {
                 let g = Float(SFZ.gain(reg, velocity: h.velocity))
                 let n = min(s.l.count, frames - at)
                 guard n > 0 else { continue }
                 var gg = g
+                if isKick {
+                    Self.add(s.l, gain: gg, into: &KL, at: at, count: n)
+                    Self.add(s.r, gain: gg, into: &KR, at: at, count: n)
+                    continue
+                }
                 s.l.withUnsafeBufferPointer { src in
                     L.withUnsafeMutableBufferPointer { dst in vDSP_vsma(src.baseAddress!, 1, &gg, dst.baseAddress! + at, 1, dst.baseAddress! + at, 1, vDSP_Length(n)) }
                 }
@@ -100,10 +108,18 @@ final class KitSampler: @unchecked Sendable {
                 }
                 if let ob = reg.offBy { chokeable.append((ob, at, at + n, s.l, s.r, g)) }
             }
+            if isKick, !loaded.isEmpty {
+                Self.addClick(&KL, &KR, at: start, velocity: h.velocity, rate: rate)
+                Self.addSub(&KL, &KR, at: start, velocity: h.velocity, rate: rate)
+            }
             chokeable.removeAll { $0.end <= start }
         }
+        // the kick channel: sub weight, less box, the beater's attack — then into the kit
+        Self.process(&KL, &KR, rate: rate, eq: Self.kickEQ, compress: false)
+        vDSP_vadd(L, 1, KL, 1, &L, 1, vDSP_Length(frames))
+        vDSP_vadd(R, 1, KR, 1, &R, 1, vDSP_Length(frames))
         // the drum bus, as a producer would: a little low-end weight and air, gentle glue compression
-        Self.drumBus(&L, &R, rate: rate)
+        Self.process(&L, &R, rate: rate, eq: Self.busEQ, compress: true)
         // headroom: keep the peak under full scale
         var peak: Float = 0
         vDSP_maxmgv(L, 1, &peak, vDSP_Length(frames))
@@ -129,10 +145,58 @@ final class KitSampler: @unchecked Sendable {
         return url
     }
 
-    /// EQ (low shelf +3 dB at 70 Hz, cut 2 dB around 400 Hz, high shelf +2 dB at 9 kHz) and a compressor
-    /// (−20 dB threshold, fast attack, 120 ms release, make-up gain) — Apple's AUNBandEQ and AUDynamicsProcessor,
-    /// run offline.
-    static func drumBus(_ L: inout [Float], _ R: inout [Float], rate: Double) {
+    struct Band { var type: AVAudioUnitEQFilterType; var hz: Float; var dB: Float; var octaves: Float = 1 }
+    /// drum bus: low shelf +3 dB at 70 Hz, −2 dB around 400 Hz, high shelf +2 dB at 9 kHz
+    static let busEQ = [Band(type: .lowShelf, hz: 70, dB: 3), Band(type: .parametric, hz: 400, dB: -2, octaves: 1.2),
+                        Band(type: .highShelf, hz: 9000, dB: 2)]
+    /// kick channel: +4 dB at 50 Hz, −3 dB of the boom at 120 Hz that bass guitars sit on, −4 dB of box at
+    /// 350 Hz, +6 dB of beater at 3.5 kHz
+    static let kickEQ = [Band(type: .parametric, hz: 50, dB: 4, octaves: 1.2), Band(type: .parametric, hz: 120, dB: -3, octaves: 0.8),
+                         Band(type: .parametric, hz: 350, dB: -4, octaves: 1.2), Band(type: .parametric, hz: 3500, dB: 6, octaves: 1.5)]
+
+    static func add(_ src: [Float], gain: Float, into dst: inout [Float], at: Int, count n: Int) {
+        var g = gain
+        src.withUnsafeBufferPointer { s in
+            dst.withUnsafeMutableBufferPointer { d in vDSP_vsma(s.baseAddress!, 1, &g, d.baseAddress! + at, 1, d.baseAddress! + at, 1, vDSP_Length(n)) }
+        }
+    }
+
+    /// A sub layer under the kick (what a sub-kick mic or a producer's sine layer adds: these samples have little
+    /// below 60 Hz, where a modern kick's weight is): a sine falling from 75 to 50 Hz, ~200 ms long.
+    static func addSub(_ L: inout [Float], _ R: inout [Float], at: Int, velocity: Int, rate: Double) {
+        let n = Int(0.25 * rate)
+        let v = Float(max(1, min(127, velocity))) / 127
+        let level = 0.55 * v * v
+        var phase: Float = 0
+        for i in 0..<n where at + i < L.count {
+            let t = Float(i) / Float(rate)
+            let hz = 50 + 25 * exp(-t / 0.03)
+            phase += 2 * .pi * hz / Float(rate)
+            let env = min(1, t / 0.002) * exp(-t / 0.07)
+            let s = sin(phase) * env * level
+            L[at + i] += s; R[at + i] += s
+        }
+    }
+
+    /// The beater's click a close kick mic would catch (these samples have almost none above 2 kHz, so a kick
+    /// disappears under bass and guitars): a few milliseconds of a 3 kHz tone and noise, louder for harder hits.
+    static func addClick(_ L: inout [Float], _ R: inout [Float], at: Int, velocity: Int, rate: Double) {
+        let n = Int(0.012 * rate)
+        let v = Float(max(1, min(127, velocity))) / 127
+        let level = 0.3 * v * v
+        var seed = UInt32(truncatingIfNeeded: at &* 2654435761)
+        for i in 0..<n where at + i < L.count {
+            let t = Float(i) / Float(rate)
+            seed = seed &* 1664525 &+ 1013904223
+            let noise = Float(Int32(bitPattern: seed)) / Float(Int32.max)
+            let s = (0.7 * sin(2 * .pi * 3000 * t) + 0.3 * noise) * exp(-t / 0.0025) * level
+            L[at + i] += s; R[at + i] += s
+        }
+    }
+
+    /// EQ bands, then (for the bus) a compressor (−20 dB threshold, fast attack, 120 ms release, make-up gain) —
+    /// Apple's AUNBandEQ and AUDynamicsProcessor, run offline.
+    static func process(_ L: inout [Float], _ R: inout [Float], rate: Double, eq bands: [Band], compress: Bool) {
         let n = L.count
         guard n > 0, let fmt = AVAudioFormat(standardFormatWithSampleRate: rate, channels: 2),
               let inBuf = AVAudioPCMBuffer(pcmFormat: fmt, frameCapacity: AVAudioFrameCount(n)), let ic = inBuf.floatChannelData else { return }
@@ -141,11 +205,11 @@ final class KitSampler: @unchecked Sendable {
         R.withUnsafeBufferPointer { ic[1].update(from: $0.baseAddress!, count: n) }
         let engine = AVAudioEngine()
         let player = AVAudioPlayerNode()
-        let eq = AVAudioUnitEQ(numberOfBands: 3)
-        let b = eq.bands
-        b[0].filterType = .lowShelf; b[0].frequency = 70; b[0].gain = 3; b[0].bypass = false
-        b[1].filterType = .parametric; b[1].frequency = 400; b[1].bandwidth = 1.2; b[1].gain = -2; b[1].bypass = false
-        b[2].filterType = .highShelf; b[2].frequency = 9000; b[2].gain = 2; b[2].bypass = false
+        let eq = AVAudioUnitEQ(numberOfBands: bands.count)
+        for (b, d) in zip(eq.bands, bands) {
+            b.filterType = d.type; b.frequency = d.hz; b.gain = d.dB; b.bypass = false
+            if d.type == .parametric { b.bandwidth = d.octaves }
+        }
         let comp = AVAudioUnitEffect(audioComponentDescription: AudioComponentDescription(
             componentType: kAudioUnitType_Effect, componentSubType: kAudioUnitSubType_DynamicsProcessor,
             componentManufacturer: kAudioUnitManufacturer_Apple, componentFlags: 0, componentFlagsMask: 0))
@@ -156,8 +220,12 @@ final class KitSampler: @unchecked Sendable {
         }
         [player, eq, comp].forEach(engine.attach)
         engine.connect(player, to: eq, format: fmt)
-        engine.connect(eq, to: comp, format: fmt)
-        engine.connect(comp, to: engine.mainMixerNode, format: fmt)
+        if compress {
+            engine.connect(eq, to: comp, format: fmt)
+            engine.connect(comp, to: engine.mainMixerNode, format: fmt)
+        } else {
+            engine.connect(eq, to: engine.mainMixerNode, format: fmt)
+        }
         guard (try? engine.enableManualRenderingMode(.offline, format: fmt, maximumFrameCount: 4096)) != nil,
               (try? engine.start()) != nil,
               let out = AVAudioPCMBuffer(pcmFormat: engine.manualRenderingFormat, frameCapacity: 4096), let oc = out.floatChannelData else { return }

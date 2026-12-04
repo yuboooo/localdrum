@@ -169,10 +169,9 @@ struct Scrubber: View {
         let p = model.chartPlayer!
         GeometryReader { geo in
             let w = geo.size.width, h = geo.size.height, d = max(1, song.duration)
-            TimelineView(.animation(paused: !p.isPlaying)) { tl in
-                let now = tl.date                       // an input that changes every frame, so the canvas redraws
+            ZStack {
+                // what doesn't move (bars, waveform, chart strip, loop) is drawn once, not every frame
                 Canvas { ctx, size in
-                    _ = now
                     func x(_ t: Double) -> CGFloat { CGFloat(t / d) * w }
                     // bars
                     if let g = song.grid {
@@ -219,11 +218,18 @@ struct Scrubber: View {
                         ctx.fill(Path(CGRect(x: x(l.lowerBound), y: 0, width: x(l.upperBound) - x(l.lowerBound), height: h)),
                                  with: .color(.accentColor.opacity(0.18)))
                     }
-                    // playhead
-                    let px = x(p.position)
+                }
+                .drawingGroup()
+                // only the playhead redraws each frame while playing
+                TimelineView(.animation(paused: !p.isPlaying)) { tl in
+                    let now = tl.date                   // an input that changes every frame, so the canvas redraws
+                    Canvas { ctx, size in
+                    _ = now
+                    let px = CGFloat(p.position / d) * w
                     var ph = Path(); ph.move(to: CGPoint(x: px, y: 0)); ph.addLine(to: CGPoint(x: px, y: h))
                     ctx.stroke(ph, with: .color(.accentColor), lineWidth: 2)
                     ctx.fill(Path(ellipseIn: CGRect(x: px - 5, y: -2, width: 10, height: 10)), with: .color(.accentColor))
+                    }
                 }
             }
             .contentShape(Rectangle())
