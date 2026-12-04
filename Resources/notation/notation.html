@@ -50,7 +50,7 @@ const MAP = {
 let state = null;      // last data
 let layout = [];       // per bar: {x, w, y, bar, span}
 let events = [];       // drawn notes: {beat (absolute), x, els}
-let cursor = null, barMark = null, scoreSvg = null;
+let cursor = null, barMark = null, svgDx = 0, svgDy = 0;   // the score's offset inside #score (svg has no offsetLeft)
 let clock = { pos: 0, perf: 0, speed: 1, playing: false, loop: null };
 let raf = null, lastLine = -1, lit = [];
 const PAD = 10;        // space inside each bar before the first and after the last slot
@@ -258,7 +258,8 @@ function render(data) {
   cursor = document.createElement('div');
   cursor.id = 'cursor';
   el.appendChild(cursor);
-  scoreSvg = svg;
+  const sr = svg.getBoundingClientRect(), er = el.getBoundingClientRect();
+  svgDx = sr.left - er.left; svgDy = sr.top - er.top;
   barMark = null;
   lastLine = -1;
   window.scrollTo(0, keepScroll);
@@ -359,7 +360,7 @@ function draw() {
   const f = (bar - L.bar0 + (beat - bar * bpb) / bpb) / L.span;       // 0…1 through the bar (or multi-bar rest)
   const x = L.x + f * L.w;
   const path = { y: L.y };
-  cursor.style.transform = `translate3d(${(scoreSvg.offsetLeft + x - 14).toFixed(1)}px, ${scoreSvg.offsetTop + L.y + 16}px, 0)`;
+  cursor.style.transform = `translate3d(${(svgDx + x - 14).toFixed(1)}px, ${(svgDy + L.y + 16).toFixed(1)}px, 0)`;
   if (cursor.style.visibility !== 'visible') cursor.style.visibility = 'visible';
   // paused: nothing stays lit
   if (!clock.playing && lit.length) {
