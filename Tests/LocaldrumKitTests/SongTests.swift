@@ -53,18 +53,28 @@ func songTake(bars: Int = 8, offset: Double = 10, jitterMs: Double = 2, skipKick
     #expect(try folder.song().currentVersion == 1)
     #expect(folder.proposals().pending.isEmpty)
 
+    // takes go into *my chart*, never the song's: the first one became my chart v1
+    #expect(try folder.song().myVersion == 1)
     // the same groove again: nothing to propose
     try SongLibrary.ingest(songTake(seed: 9), name: "take-2", root: root)
+    #expect(folder.myProposals().pending.isEmpty)
     #expect(folder.proposals().pending.isEmpty)
 
-    // a take that leaves out the kicks in bar 3 proposes only that bar; reject it → never again
+    // a take that leaves out the kicks in bar 3 proposes only that bar (to my chart); reject it → never again
     try SongLibrary.ingest(songTake(skipKickInBar: 3, seed: 11), name: "take-3", root: root)
-    let p = folder.proposals().pending
+    let p = folder.myProposals().pending
     #expect(p.count == 1)
+    #expect(folder.proposals().pending.isEmpty)
     let rejectedBar = try #require(p.first).bar
-    try SongLibrary.reject(p.map(\.id), in: folder)
+    try SongLibrary.reject(p.map(\.id), in: folder, line: .mine)
     try SongLibrary.ingest(songTake(skipKickInBar: 3, seed: 12), name: "take-4", root: root)
-    #expect(folder.proposals().pending.allSatisfy { $0.bar != rejectedBar })
+    #expect(folder.myProposals().pending.allSatisfy { $0.bar != rejectedBar })
+    // accepting into my chart leaves the song's chart alone
+    try SongLibrary.ingest(songTake(skipKickInBar: 5, seed: 13), name: "take-5", root: root)
+    let songBefore = try #require(folder.currentChart()).notes
+    try SongLibrary.accept(folder.myProposals().pending.map(\.id), in: folder, line: .mine)
+    #expect(try folder.song().myVersion == 2)
+    #expect(folder.currentChart()?.notes == songBefore)
 
     // revert keeps history growing
     _ = try SongLibrary.accept([], in: folder)
@@ -210,9 +220,9 @@ func songTake(bars: Int = 8, offset: Double = 10, jitterMs: Double = 2, skipKick
         let b = Set(notes.filter { Int(floor($0.pos / 4)) == bar }.map(\.key))
         #expect(a == b, "bar \(bar)")
     }
-    // so it proposes nothing
+    // so it proposes nothing (to my chart, which the first take started)
     try SongLibrary.ingest(late, name: "late", root: root)
-    #expect(folder.proposals().pending.isEmpty)
+    #expect(folder.myProposals().pending.isEmpty)
     // tightened halfway: half the jitter (and the lean) is gone
     let half = TakeCorrection.tightened(late, song: song, chart: chart, amount: 0.5)
     let grid = try #require(song.grid)
@@ -226,4 +236,24 @@ func songTake(bars: Int = 8, offset: Double = 10, jitterMs: Double = 2, skipKick
     let ref = SongRef(id: "x", title: "t", artist: "a", duration: 100, segments: [seg])
     #expect(abs(ref.songTime(10)! - 37) < 1e-9)          // 10 s into a take at 70% = 7 s into the song
     #expect(ref.songRanges.first == 30...44)
+}
+
+@Test func alignedVersionRemovesDrift() throws {
+    let root = FileManager.default.temporaryDirectory.appending(path: "ld-drift-\(UUID().uuidString)")
+    let folder = try #require(try SongLibrary.ingest(songTake(bars: 16), name: "t1", root: root))
+    try SongLibrary.chartFromTake(songTake(bars: 16), name: "t1", in: folder)
+    let song = try folder.song(), chart = try #require(folder.currentChart()), grid = try #require(song.grid)
+    // played 60 ms late at first, drifting to 60 ms early by the end
+    var t = songTake(bars: 16, jitterMs: 5, seed: 91)
+    let span = t.hits.map(\.t).max()! - t.hits.map(\.t).min()!
+    let t0 = t.hits.map(\.t).min()!
+    t.hits = t.hits.map { var h = $0; h.t += 0.06 - 0.12 * (h.t - t0) / span; return h }
+    func median(_ hs: [TakeCorrection.SongHit]) -> Double {
+        let d = hs.map { abs($0.t - grid.time(atPosition: Quantizer.quantize(grid.position(at: $0.t)))) * 1000 }.sorted()
+        return d[d.count / 2]
+    }
+    let raw = TakeCorrection.songHits(t), aligned = TakeCorrection.tightened(t, song: song, chart: chart, amount: 0)
+    #expect(median(raw) > 25)
+    #expect(median(aligned) < 8)
+    try? FileManager.default.removeItem(at: root)
 }

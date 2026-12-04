@@ -28,7 +28,7 @@ struct NotationView: NSViewRepresentable {
     }
     var onSelect: (Int) -> Void
 
-    static func bars(chart: Chart, song: Song, pending: Set<Int>, trouble: Set<Int>) -> [Bar] {
+    static func bars(chart: Chart, song: Song, pending: Set<Int>, trouble: Set<Int>, differs: Set<Int> = []) -> [Bar] {
         let bpb = song.beatsPerBar
         let count = max(song.barCount, (chart.notes.map { Int(floor($0.pos / Double(bpb))) }.max() ?? -1) + 1)
         // skip the silent intro before the first note (minus one bar)
@@ -36,7 +36,7 @@ struct NotationView: NSViewRepresentable {
         guard count > first else { return [] }
         return (first..<count).map { b in
             Bar(index: b, notes: chart.notes(inBar: b, beatsPerBar: bpb).map { .init(pos: $0.pos - Double(b * bpb), piece: $0.piece.rawValue) },
-                state: pending.contains(b) ? "pending" : trouble.contains(b) ? "trouble" : nil)
+                state: pending.contains(b) ? "pending" : trouble.contains(b) ? "trouble" : differs.contains(b) ? "diff" : nil)
         }
     }
 

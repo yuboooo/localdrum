@@ -27,6 +27,21 @@ public struct SongFolder: Sendable, Hashable, Identifiable {
     public func chart(_ v: Int) -> Chart? { try? SongLibrary.decoder.decode(Chart.self, from: Data(contentsOf: chartFile(v))) }
     public func currentChart() -> Chart? { (try? song())?.currentVersion.flatMap(chart) }
 
+    // "my chart": its own versions and proposals, next to the song's
+    public var myChartsDir: URL { url.appending(path: "charts-mine") }
+    public var myProposalsFile: URL { url.appending(path: "proposals-mine.json") }
+    public func myChartFile(_ v: Int) -> URL { myChartsDir.appending(path: String(format: "v%03d.json", v)) }
+    public func myVersions() -> [Int] {
+        ((try? FileManager.default.contentsOfDirectory(atPath: myChartsDir.path)) ?? [])
+            .compactMap { n in n.hasPrefix("v") && n.hasSuffix(".json") ? Int(n.dropFirst().dropLast(5)) : nil }.sorted()
+    }
+    public func myChart(_ v: Int) -> Chart? { try? SongLibrary.decoder.decode(Chart.self, from: Data(contentsOf: myChartFile(v))) }
+    public func currentMyChart() -> Chart? { (try? song())?.myVersion.flatMap(myChart) }
+    public func myProposals() -> ProposalBook {
+        (try? SongLibrary.decoder.decode(ProposalBook.self, from: Data(contentsOf: myProposalsFile))) ?? ProposalBook()
+    }
+    public func saveMine(_ b: ProposalBook) throws { try SongLibrary.encoder.encode(b).write(to: myProposalsFile, options: .atomic) }
+
     public func proposals() -> ProposalBook {
         (try? SongLibrary.decoder.decode(ProposalBook.self, from: Data(contentsOf: proposalsFile))) ?? ProposalBook()
     }
@@ -95,13 +110,43 @@ public enum SongLibrary {
             song.beatsSource = "take \(name)"
         }
         try folder.save(song)
-        // no chart yet (it is being made from the audio): the take waits, and proposes once the chart exists
-        guard let chart = folder.currentChart() else { return folder }
-        var book = folder.proposals()
-        let (props, _) = Proposals.fromTake(take, name: name, song: song, chart: chart, book: book)
-        Proposals.merge(props, take: name, into: &book)
-        try folder.save(book)
+        try addToMyChart(take, name: name, in: folder)
         return folder
+    }
+
+    /// A take goes into **my chart** (never the song's): the first becomes my chart v1; later ones propose the bars
+    /// they play differently. Corrected first (TakeCorrection), with the song's chart as the guide.
+    public static func addToMyChart(_ take: Take, name: String, in folder: SongFolder) throws {
+        var song = try folder.song()
+        guard song.grid != nil else { return }
+        var book = folder.myProposals()
+        guard !book.processedTakes.contains(name) else { return }
+        if let mine = folder.currentMyChart() {
+            let (props, _) = Proposals.fromTake(take, name: name, song: song, chart: mine, book: book)
+            Proposals.merge(props, take: name, into: &book)
+        } else {
+            guard let (notes, _) = TakeCorrection.notes(take, song: song, chart: folder.currentChart()), !notes.isEmpty else { return }
+            let chart = Chart(version: 1, parent: nil, message: "From your take \(name)", notes: notes)
+            try FileManager.default.createDirectory(at: folder.myChartsDir, withIntermediateDirectories: true)
+            try encoder.encode(chart).write(to: folder.myChartFile(1), options: .atomic)
+            song.myVersion = 1
+            try folder.save(song)
+            book.processedTakes.append(name)
+        }
+        try folder.saveMine(book)
+    }
+
+    /// Songs from before "my chart": bars your takes proposed to the song's chart move to my chart instead.
+    public static func migrateTakesToMyChart(_ folder: SongFolder, takesRoot: URL = Paths.takesRoot) {
+        guard let song = try? folder.song(), song.myVersion == nil else { return }
+        var book = folder.proposals()
+        let before = book.pending.count
+        book.pending.removeAll { !$0.takes.contains("song audio") }
+        book.processedTakes.removeAll()
+        if book.pending.count != before { try? folder.save(book) }
+        for (f, t) in takes(forSongID: song.id, takesRoot: takesRoot).reversed() {   // oldest first
+            try? addToMyChart(t, name: f.url.lastPathComponent, in: folder)
+        }
     }
 
     /// "Use my playing as the chart": a song without a chart gets v1 from one take (when there's no audio to make it
@@ -132,45 +177,49 @@ public enum SongLibrary {
     }
 
     /// Accept pending proposals (by id) into a new chart version. Accepting a bar drops the other proposals for it.
+    public enum Line: Sendable { case song, mine }
+
     @discardableResult
-    public static func accept(_ ids: [String], in folder: SongFolder) throws -> Chart? {
+    public static func accept(_ ids: [String], in folder: SongFolder, line: Line = .song) throws -> Chart? {
         var song = try folder.song()
-        var book = folder.proposals()
+        var book = line == .song ? folder.proposals() : folder.myProposals()
         let chosen = book.pending.filter { ids.contains($0.id) }
         guard !chosen.isEmpty else { return nil }
         var bars: [Int: [ChartNote]] = [:]
         for p in chosen { bars[p.bar] = p.notes }                // one per bar; later wins
-        let base = folder.currentChart()
-        let next = (folder.versions().last ?? 0) + 1
+        let base = line == .song ? folder.currentChart() : folder.currentMyChart()
+        let next = ((line == .song ? folder.versions() : folder.myVersions()).last ?? 0) + 1
         let barList = bars.keys.sorted().map { String($0 + 1) }.joined(separator: ", ")
         let msg = base == nil ? "First chart (bars \(barList))" : "Accepted bar\(bars.count == 1 ? "" : "s") \(barList)"
         let chart = Chart(version: next, parent: base?.version, message: msg,
                           notes: (base ?? Chart(version: 0, parent: nil, message: "", notes: [])).replacing(bars: bars, beatsPerBar: song.beatsPerBar))
-        try FileManager.default.createDirectory(at: folder.chartsDir, withIntermediateDirectories: true)
-        try encoder.encode(chart).write(to: folder.chartFile(next), options: .atomic)
-        song.currentVersion = next
+        let dir = line == .song ? folder.chartsDir : folder.myChartsDir
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try encoder.encode(chart).write(to: line == .song ? folder.chartFile(next) : folder.myChartFile(next), options: .atomic)
+        if line == .song { song.currentVersion = next } else { song.myVersion = next }
         try folder.save(song)
         book.pending.removeAll { bars.keys.contains($0.bar) }
-        try folder.save(book)
+        if line == .song { try folder.save(book) } else { try folder.saveMine(book) }
         return chart
     }
 
-    public static func reject(_ ids: [String], in folder: SongFolder) throws {
-        var book = folder.proposals()
+    public static func reject(_ ids: [String], in folder: SongFolder, line: Line = .song) throws {
+        var book = line == .song ? folder.proposals() : folder.myProposals()
         book.rejected.append(contentsOf: ids.filter { !book.rejected.contains($0) })
         book.pending.removeAll { ids.contains($0.id) }
-        try folder.save(book)
+        if line == .song { try folder.save(book) } else { try folder.saveMine(book) }
     }
 
     /// Go back to an older version — as a new version, so history only grows.
     @discardableResult
-    public static func revert(to v: Int, in folder: SongFolder) throws -> Chart? {
-        guard let old = folder.chart(v) else { return nil }
+    public static func revert(to v: Int, in folder: SongFolder, line: Line = .song) throws -> Chart? {
+        guard let old = line == .song ? folder.chart(v) : folder.myChart(v) else { return nil }
         var song = try folder.song()
-        let next = (folder.versions().last ?? 0) + 1
-        let chart = Chart(version: next, parent: song.currentVersion, message: "Back to v\(v)", notes: old.notes)
-        try encoder.encode(chart).write(to: folder.chartFile(next), options: .atomic)
-        song.currentVersion = next
+        let next = ((line == .song ? folder.versions() : folder.myVersions()).last ?? 0) + 1
+        let chart = Chart(version: next, parent: line == .song ? song.currentVersion : song.myVersion, message: "Back to v\(v)", notes: old.notes)
+        if line == .mine { try FileManager.default.createDirectory(at: folder.myChartsDir, withIntermediateDirectories: true) }
+        try encoder.encode(chart).write(to: line == .song ? folder.chartFile(next) : folder.myChartFile(next), options: .atomic)
+        if line == .song { song.currentVersion = next } else { song.myVersion = next }
         try folder.save(song)
         return chart
     }

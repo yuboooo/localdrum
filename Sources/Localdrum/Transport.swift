@@ -9,6 +9,7 @@ struct Transport: View {
     let song: Song
     let chart: Chart
     let folder: SongFolder
+    var line: SongLibrary.Line = .song
     @State private var peaks: [Float] = []
     @State private var showMix = false
 
@@ -108,10 +109,11 @@ struct Transport: View {
         .padding(12)
         .background(.background.secondary, in: RoundedRectangle(cornerRadius: 14))
         .onAppear {
-            p.load(song: song, chart: chart, folder: folder, kit: model.settings.kit)
+            p.load(song: song, chart: chart, folder: folder, kit: model.settings.kit, line: line)
             model.chartMaker.separateTracks(folder)            // songs charted before tracks were kept
         }
-        .onChange(of: chart.version) { p.load(song: song, chart: chart, folder: folder, kit: model.settings.kit) }
+        .onChange(of: chart.notes) { p.load(song: song, chart: chart, folder: folder, kit: model.settings.kit, line: line) }
+        .onChange(of: line) { p.load(song: song, chart: chart, folder: folder, kit: model.settings.kit, line: line) }
         .task(id: song.id) { peaks = await Self.waveform(folder.recordingFile, bins: 1600) }
         .onKeyPress(.leftArrow) { step(-1); return .handled }
         .onKeyPress(.rightArrow) { step(1); return .handled }

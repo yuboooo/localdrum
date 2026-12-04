@@ -67,16 +67,45 @@ public enum TakeCorrection {
         return abs(m) < 0.08 ? m : 0                      // larger would mean the grid, not the player
     }
 
+    /// Where each hit was meant to be: the same drum's chart note within 120 ms, else the nearest grid slot.
+    static func targets(_ hits: [SongHit], grid: Grid, chart: Chart?) -> [Double] {
+        let chartNotes = (chart?.notes ?? []).map { (grid.time(atPosition: $0.pos), $0.piece.lane) }.sorted { $0.0 < $1.0 }
+        let times = chartNotes.map(\.0)
+        return hits.map { h in
+            var i = times.partitionPoint { $0 < h.t - 0.12 }
+            var best: Double?
+            while i < times.count, times[i] <= h.t + 0.12 {
+                if chartNotes[i].1 == h.piece.lane, best.map({ abs(times[i] - h.t) < abs($0 - h.t) }) ?? true { best = times[i] }
+                i += 1
+            }
+            return best ?? grid.time(atPosition: Quantizer.quantize(grid.position(at: h.t)))
+        }
+    }
+
+    /// The slow drift of a take against the song (s, per hit): the median deviation of the hits around each one
+    /// (± `window` seconds). Rushing or dragging through a section is removed; the feel inside a bar is not.
+    public static func drift(_ hits: [SongHit], grid: Grid, chart: Chart?, window: Double = 3) -> [Double] {
+        let tg = targets(hits, grid: grid, chart: chart)
+        let dev = zip(hits, tg).map { $0.t - $1 }
+        let ts = hits.map(\.t)
+        return hits.indices.map { i in
+            let lo = ts.partitionPoint { $0 < ts[i] - window }, hi = ts.partitionPoint { $0 <= ts[i] + window }
+            let near = dev[lo..<hi].filter { abs($0) < 0.15 }.sorted()
+            return near.count >= 4 ? near[near.count / 2] : 0
+        }
+    }
+
     /// Chart notes for a take, corrected as described above.
     public static func notes(_ take: Take, song: Song, chart: Chart?) -> (notes: [ChartNote], report: Report)? {
         guard let grid = song.grid else { return nil }
         let (hits, dropped) = clean(songHits(take))
         let shift = lean(hits, grid: grid)
+        let local = drift(hits, grid: grid, chart: chart)
         var report = Report(shiftMs: shift * 1000, toChart: 0, toGrid: 0, dropped: dropped)
         let chartNotes = (chart?.notes ?? []).map { ($0, grid.time(atPosition: $0.pos)) }.sorted { $0.1 < $1.1 }
         var best: [String: ChartNote] = [:]
-        for h in hits {
-            let t = h.t - shift
+        for (k, h) in hits.enumerated() {
+            let t = h.t - (local[k] != 0 ? local[k] : shift)
             var note: ChartNote
             // 3. a chart note on the same drum close by
             let near = chartNotes.lazy.filter { abs($0.1 - t) <= 0.06 && $0.0.piece.lane == h.piece.lane }
@@ -103,19 +132,18 @@ public enum TakeCorrection {
         return (out.sorted { ($0.pos, $0.piece.rawValue) < ($1.pos, $1.piece.rawValue) }, report)
     }
 
-    /// The take's hits in song time for a tightened "my version": the overall lean removed, and each hit pulled
-    /// toward where it was meant by `amount` (0 = your feel kept, 1 = exactly on the chart / grid).
+    /// The take's hits in song time for "my version": the slow drift against the song removed (aligned), and each
+    /// hit pulled toward where it was meant by `amount` (0 = aligned, your feel kept; 1 = exactly on the chart / grid).
     public static func tightened(_ take: Take, song: Song, chart: Chart?, amount: Double) -> [SongHit] {
         guard let grid = song.grid else { return songHits(take) }
         let (hits, _) = clean(songHits(take))
-        guard let (notes, _) = notes(take, song: song, chart: chart) else { return hits }
-        let shift = lean(hits, grid: grid)
-        let targets = notes.map { (grid.time(atPosition: $0.pos), $0.piece.lane) }.sorted { $0.0 < $1.0 }
-        return hits.map { h in
-            let t = h.t - shift
-            let target = targets.lazy.filter { $0.1 == h.piece.lane && abs($0.0 - t) < 0.12 }.min { abs($0.0 - t) < abs($1.0 - t) }?.0 ?? t
+        let local = drift(hits, grid: grid, chart: chart)
+        let aligned = zip(hits, local).map { h, d -> SongHit in var m = h; m.t = h.t - d; return m }
+        guard amount > 0 else { return aligned }
+        let tg = targets(aligned, grid: grid, chart: chart)
+        return zip(aligned, tg).map { h, target -> SongHit in
             var m = h
-            m.t = t + (target - t) * amount            // the lean goes entirely; the feel is kept by (1 − amount)
+            if abs(target - h.t) < 0.12 { m.t = h.t + (target - h.t) * amount }
             return m
         }
     }

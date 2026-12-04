@@ -13,10 +13,16 @@ struct SongView: View {
     @State private var pickFile = false
     @AppStorage("songChartStyle") private var style = "notation"
 
+    /// which chart the page shows: the song's (made from its audio) or mine (made from my takes)
+    @State private var line: SongLibrary.Line = .song
+
     struct SongData {
         var song: Song
-        /// the chart in use, or the draft while the song is being charted
+        /// the chart shown: the song's (or its draft) or mine
         var chart: Chart?
+        /// the song's own chart, always (to compare against)
+        var songChart: Chart?
+        var myChart: Chart?
         var isDraft: Bool
         var audio: AudioChart?
         var versions: [Chart]
@@ -45,7 +51,7 @@ struct SongView: View {
                 ProgressView()
             }
         }
-        .task(id: model.songsRevision &+ model.chartMaker.revision) { data = load() }
+        .task(id: "\(model.songsRevision)-\(model.chartMaker.revision)-\(line == .mine)") { data = load() }
         .fileImporter(isPresented: $pickFile, allowedContentTypes: [.audio]) { r in
             if case let .success(url) = r {
                 let ok = url.startAccessingSecurityScopedResource()
@@ -63,8 +69,14 @@ struct SongView: View {
             (f, t, chart.flatMap { ChartCompare.compare(take: t, chart: $0, song: song) })
         }
         let spots = (shown?.isDraft == false ? chart : nil).map { Coach.troubleSpots(takes.compactMap(\.2), song: song, chart: $0) } ?? []
-        return SongData(song: song, chart: chart, isDraft: shown?.isDraft ?? false, audio: folder.audioChart(), versions: folder.versions().compactMap(folder.chart).reversed(),
-                        book: folder.proposals(), takes: takes, spots: spots)
+        let mine = folder.currentMyChart()
+        if line == .mine, let mine {
+            return SongData(song: song, chart: mine, songChart: chart, myChart: mine, isDraft: false, audio: folder.audioChart(),
+                            versions: folder.myVersions().compactMap(folder.myChart).reversed(), book: folder.myProposals(),
+                            takes: takes, spots: [])
+        }
+        return SongData(song: song, chart: chart, songChart: chart, myChart: mine, isDraft: shown?.isDraft ?? false, audio: folder.audioChart(),
+                        versions: folder.versions().compactMap(folder.chart).reversed(), book: folder.proposals(), takes: takes, spots: spots)
     }
 
     // MARK: header
@@ -76,7 +88,8 @@ struct SongView: View {
                 Label(d.song.artist, systemImage: "person")
                 if let bpm = d.song.bpm { Label("\(Int(bpm.rounded())) BPM", systemImage: "metronome") }
                 Label("\(d.song.barCount) bars", systemImage: "square.grid.4x3.fill")
-                Label(d.chart.map { "Chart v\($0.version)" } ?? "No chart yet", systemImage: "music.note.list")
+                Label(d.songChart.map { "Song's chart v\($0.version)" } ?? "No chart yet", systemImage: "music.note.list")
+                if let m = d.myChart { Label("My chart v\(m.version)", systemImage: "person.wave.2") }
                 if model.nowPlaying?.id == d.song.id {
                     Label("Playing now", systemImage: "music.note").foregroundStyle(.tint)
                 }
@@ -93,7 +106,7 @@ struct SongView: View {
         let cm = model.chartMaker
         let charting = cm.songID == d.song.id && (cm.isListening || cm.phase == .making)
         let pct = charting ? cm.progress : (model.recordedShare(folder) ?? 0)
-        if d.isDraft || d.chart == nil {
+        if line == .song && (d.isDraft || d.chart == nil) {
             HStack(spacing: 14) {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(cm.phase == .making && charting ? "Making the chart"
@@ -148,7 +161,14 @@ struct SongView: View {
         let barSeconds = song.bpm.map { 60 / $0 * Double(bpb) } ?? 2
         return VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text(d.isDraft ? "Draft chart" : "Your chart").font(.title3.weight(.semibold))
+                Picker("", selection: $line) {
+                    Text(d.isDraft ? "Song's chart (draft)" : "Song's chart").tag(SongLibrary.Line.song)
+                    Text(d.myChart.map { "My chart v\($0.version)" } ?? "My chart").tag(SongLibrary.Line.mine)
+                }
+                .pickerStyle(.segmented)
+                .frame(width: 300)
+                .disabled(d.myChart == nil)
+                .help(d.myChart == nil ? "Record a take (● in the player) — it becomes your chart" : "The song's chart, or yours (built from your takes)")
                 Picker("", selection: $style) {
                     Text("Notation").tag("notation")
                     Text("Lanes").tag("lanes")
@@ -159,7 +179,8 @@ struct SongView: View {
                 Spacer()
                 HStack(spacing: 12) {
                     swatch(Color.accentColor.opacity(0.15), "Changes to review")
-                    swatch(Color.orange.opacity(0.18), "Keeps going wrong")
+                    if line == .mine { swatch(Color.purple.opacity(0.18), "Differs from the song's chart") }
+                    else { swatch(Color.orange.opacity(0.18), "Keeps going wrong") }
                 }
                 .font(.caption)
                 .foregroundStyle(.secondary)
@@ -169,10 +190,15 @@ struct SongView: View {
                     Image(systemName: "plus.magnifyingglass").foregroundStyle(.secondary)
                 }
             }
-            if let chart = d.chart { Transport(song: song, chart: chart, folder: folder) }
+            if line == .mine {
+                Text("Your chart — built from your takes. Bars that differ from the song's chart are purple; your newer takes propose changes below. The song's chart is never changed.")
+                    .font(.callout).foregroundStyle(.secondary)
+            }
+            if let chart = d.chart { Transport(song: song, chart: chart, folder: folder, line: line) }
             if style == "notation", let chart = d.chart {
                 let player = model.chartPlayer!
-                NotationView(bars: NotationView.bars(chart: chart, song: song, pending: pendingBars, trouble: troubleBars),
+                NotationView(bars: NotationView.bars(chart: chart, song: song, pending: pendingBars, trouble: troubleBars,
+                                                     differs: line == .mine ? Self.differingBars(chart, d.songChart, bpb: bpb) : []),
                              beatsPerBar: bpb, selected: selectedBar,
                              beats: song.beats,
                              clock: { .init(pos: player.position, playing: player.isPlaying && !player.followsMusicApp || player.isPlaying,
@@ -238,6 +264,13 @@ struct SongView: View {
         }
     }
 
+    /// Bars where my chart and the song's chart differ.
+    static func differingBars(_ a: Chart, _ b: Chart?, bpb: Int) -> Set<Int> {
+        guard let b else { return [] }
+        let bars = Set(a.notes.map { Int(floor($0.pos / Double(bpb))) }).union(b.notes.map { Int(floor($0.pos / Double(bpb))) })
+        return Set(bars.filter { BarProposal.hash(a.notes(inBar: $0, beatsPerBar: bpb)) != BarProposal.hash(b.notes(inBar: $0, beatsPerBar: bpb)) })
+    }
+
     private func swatch(_ c: Color, _ t: String) -> some View {
         HStack(spacing: 5) { RoundedRectangle(cornerRadius: 2).fill(c).frame(width: 12, height: 10); Text(t) }
     }
@@ -252,15 +285,16 @@ struct SongView: View {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Changes to review").font(.title3.weight(.semibold))
-                    Text("Bars you played differently from your chart. Accept the ones that are right; reject mistakes so they never come back.")
+                    Text(line == .mine ? "Bars your newer takes played differently from your chart. Accept the ones you mean; reject slips so they never come back."
+                         : "Bars the song's audio added later. Accept or reject them.")
                         .font(.callout).foregroundStyle(.secondary)
                 }
                 Spacer()
-                Button("Reject All", role: .destructive) { model.rejectProposals(d.book.pending.map(\.id), in: folder) }
+                Button("Reject All", role: .destructive) { model.rejectProposals(d.book.pending.map(\.id), in: folder, line: line) }
                 if !safe.isEmpty {
                 Button(safe.count == byBar.count ? "Accept All" : "Accept \(safe.count) Safe") {
                     // per bar, the version most takes agree on — but not bars that also keep going wrong
-                    model.acceptProposals(safe.map(\.id), in: folder)
+                    model.acceptProposals(safe.map(\.id), in: folder, line: line)
                 }
                 .buttonStyle(.borderedProminent)
                 .help("Accepts every bar except those that also show up under “Keeps going wrong” — decide those one by one.")
@@ -270,8 +304,8 @@ struct SongView: View {
                 ForEach(byBar[bar] ?? []) { p in
                     ProposalRow(proposal: p, current: d.chart?.notes(inBar: bar, beatsPerBar: d.song.beatsPerBar) ?? [],
                                 beatsPerBar: d.song.beatsPerBar, suspicious: trouble.contains(bar),
-                                accept: { model.acceptProposals([p.id], in: folder) },
-                                reject: { model.rejectProposals([p.id], in: folder) })
+                                accept: { model.acceptProposals([p.id], in: folder, line: line) },
+                                reject: { model.rejectProposals([p.id], in: folder, line: line) })
                 }
             }
         }
@@ -314,7 +348,7 @@ struct SongView: View {
 
     private func history(_ d: SongData) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("History").font(.title3.weight(.semibold))
+            Text(line == .mine ? "History of my chart" : "History of the song's chart").font(.title3.weight(.semibold))
             VStack(spacing: 0) {
                 ForEach(d.versions, id: \.version) { c in
                     HStack {
@@ -326,7 +360,7 @@ struct SongView: View {
                             Text("In use").font(.caption.weight(.semibold)).foregroundStyle(.green)
                                 .frame(width: 90, alignment: .trailing)
                         } else {
-                            Button("Use this version") { model.revert(folder, to: c.version) }
+                            Button("Use this version") { model.revert(folder, to: c.version, line: line) }
                                 .buttonStyle(.borderless)
                                 .frame(width: 90, alignment: .trailing)
                         }
@@ -343,19 +377,23 @@ struct SongView: View {
     // MARK: takes
 
     private func lastTakeBanner(_ d: SongData, _ f: TakeFolder, _ t: Take) -> some View {
-        let report = TakeCorrection.notes(t, song: d.song, chart: d.isDraft ? nil : d.chart)?.report
-        let pending = d.book.pending.filter { $0.takes.contains(f.url.lastPathComponent) }.count
+        let report = TakeCorrection.notes(t, song: d.song, chart: d.isDraft ? nil : d.songChart)?.report
+        let name = f.url.lastPathComponent
+        let pending = folder.myProposals().pending.filter { $0.takes.contains(name) }.count
+        let started = folder.myChart(1)?.message.contains(name) == true && (d.myChart?.version ?? 0) <= 1
         return HStack(spacing: 14) {
             Image(systemName: "checkmark.circle.fill").font(.title2).foregroundStyle(.green)
             VStack(alignment: .leading, spacing: 2) {
                 Text("Your take is saved — \(t.hits.count) hits").font(.headline)
-                Text((report.map { "Corrected for the chart: \($0.summary)." } ?? "")
-                     + (pending > 0 ? " \(pending) bar\(pending == 1 ? "" : "s") differ from the chart — review them below." : " It matches the chart."))
+                Text((report.map { "Corrected: \($0.summary)." } ?? "")
+                     + (started ? " It became your chart (My chart v1)."
+                        : pending > 0 ? " \(pending) bar\(pending == 1 ? "" : "s") differ from your chart — review them under My chart." : " It matches your chart."))
                     .font(.callout).foregroundStyle(.secondary)
             }
             Spacer()
             Button("Listen to My Version") { model.chartPlayer.listen(to: f, take: t, tightened: false) }
                 .buttonStyle(.borderedProminent)
+            Button("See My Chart") { line = .mine }
             Button { model.lastSongTake = nil } label: { Image(systemName: "xmark") }.buttonStyle(.borderless)
         }
         .padding(14)
@@ -386,11 +424,11 @@ struct SongView: View {
                     }
                     Spacer()
                     Button { model.chartPlayer.listen(to: f, take: t, tightened: false) } label: { Label("Listen", systemImage: "play.fill") }
-                        .help("Your drums as you played them, with the song's music")
+                        .help("Your drums with the song's music — kept in step with the song (your drift taken out), your feel kept")
                     Button { model.chartPlayer.listen(to: f, take: t, tightened: true) } label: { Label("Tightened", systemImage: "wand.and.stars") }
                         .help("Your drums, nudged halfway to the beat (your overall lean removed), with the song's music")
                     Menu {
-                        Button("As Played") { model.exportVersion(f, tightened: false) }
+                        Button("In Step, Your Feel") { model.exportVersion(f, tightened: false) }
                         Button("Tightened") { model.exportVersion(f, tightened: true) }
                     } label: { Label("Export", systemImage: "square.and.arrow.up") }
                         .fixedSize()

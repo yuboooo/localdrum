@@ -248,13 +248,9 @@ extension SongLibrary {
                 try encoder.encode(chart).write(to: folder.chartFile(1), options: .atomic)
                 song.currentVersion = 1
                 try folder.save(song)
-                // takes recorded before the chart existed can now propose changes
-                var book = folder.proposals()
-                for (f, t) in takes(forSongID: song.id) {
-                    let (p, _) = Proposals.fromTake(t, name: f.url.lastPathComponent, song: song, chart: chart, book: book)
-                    Proposals.merge(p, take: f.url.lastPathComponent, into: &book)
-                }
-                try folder.save(book)
+                // takes recorded before the chart existed go into my chart now
+                _ = chart
+                for (f, t) in takes(forSongID: song.id).reversed() { try? addToMyChart(t, name: f.url.lastPathComponent, in: folder) }
             }
         } else if let chart = folder.currentChart() {
             // bars the chart doesn't have yet, newly heard: propose them

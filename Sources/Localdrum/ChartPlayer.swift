@@ -139,9 +139,10 @@ final class ChartPlayer {
     /// Listen to a take: its drums (as played, or tightened) with the song's music.
     func listen(to folder: TakeFolder, take: Take, tightened: Bool) {
         guard let song, let ref = take.song else { return }
-        let hits = tightened ? TakeCorrection.tightened(take, song: song, chart: chart, amount: 0.5)
-                             : TakeCorrection.songHits(take)
-        let url = folder.url.appending(path: tightened ? "my-drums-tight.caf" : "my-drums.caf")
+        // aligned: your drift against the song taken out, your feel kept; tightened: also halfway to the beat
+        let guide = self.folder?.currentChart() ?? chart
+        let hits = TakeCorrection.tightened(take, song: song, chart: guide, amount: tightened ? 0.5 : 0)
+        let url = folder.url.appending(path: tightened ? "my-drums-tight.caf" : "my-drums-aligned.caf")
         if !FileManager.default.fileExists(atPath: url.path) {
             guard ChartRenderer.render(hits.map { ($0.t, $0.piece, $0.velocity) }, duration: song.duration, to: url) != nil else { return }
         }
@@ -183,8 +184,12 @@ final class ChartPlayer {
     var hasRecording: Bool { recording.map { FileManager.default.fileExists(atPath: $0.path) } ?? false }
 
     /// Load a song and its chart (keeps position if it's the same song).
-    func load(song: Song, chart: Chart, folder: SongFolder, kit: KitMap) {
-        let same = songID == song.id && self.chart?.version == chart.version && self.chart?.notes.count == chart.notes.count
+    /// which chart is loaded (rendered audio is cached per chart and version)
+    @ObservationIgnored private(set) var line: SongLibrary.Line = .song
+
+    func load(song: Song, chart: Chart, folder: SongFolder, kit: KitMap, line: SongLibrary.Line = .song) {
+        let same = songID == song.id && self.line == line && self.chart?.version == chart.version && self.chart?.notes == chart.notes
+        self.line = line
         if songID != song.id { stop(); loop = nil; mine = nil }
         self.song = song
         self.chart = chart
@@ -269,7 +274,7 @@ final class ChartPlayer {
         applyMix()
         if !follow {
             let drums = sound == .mac && chartVolume > 0
-                ? ChartRenderer.render(chart, song: song, kit: model?.settings.kit ?? .generalMIDI, folder: folder) : nil
+                ? ChartRenderer.render(chart, song: song, kit: model?.settings.kit ?? .generalMIDI, folder: folder, mine: line == .mine) : nil
             rendered = drums != nil
             let split = folder.hasStems
             let tracks = AudioEngine.Tracks(song: hasRecording && !split ? recording : nil,
