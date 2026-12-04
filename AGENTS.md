@@ -1,0 +1,72 @@
+# AGENTS.md — for AI agents working on this repository
+
+## What is here
+- `Sources/LocaldrumKit/` — model (`Take`, `Hit`, `KitMap`), analysis (`Grid`, `BeatTracker`, `Analyzer`), file
+  formats (`Export.swift`: MIDI file, localcut hand-off), storage (`Store.swift`: paths, take folders),
+  `Settings`; songs (`Song.swift`: `SongRef` take→song time, `Song` grid), charts (`Chart.swift`: versions,
+  `Quantizer`, `ChartCompare`/`NoteMatch`, `Proposals`, `Coach` trouble spots, `Exercise`), `SongLibrary.swift`
+  (song folders: ingest a take, accept / reject / revert), `AudioChart.swift` (hits heard in the song, coverage,
+  `ChartCleanup`, draft → v1), `SeamAligner.swift` (sample-accurate seams in recordings). No UI, no audio: everything here is unit-tested.
+- `Sources/localdrum-cli/` — the `localdrum` command (`list`, `analyze`, `export`, `path`).
+- `Sources/Localdrum/` — the Mac app (target `LocaldrumApp`; SwiftUI, macOS 26): `AppModel` (state, recording,
+  calibration, exercises), `AudioEngine` (metronome + kit sounds), `MIDIInput` (SwiftMIDI), `Camera` (capture →
+  AVAssetWriter), `NowPlaying` (Spotify's scripting interface: track + position only), `AppAudioTap` (Core Audio
+  process tap of the music app), `ChartMaker` (pieces of the song → chart maker process → `SongLibrary.addAudio`),
+  `ChartPlayer` (chart playback; with the recording the drums are pre-rendered by `ChartRenderer` and played on the
+  same audio timeline — never schedule them with timers against a recording), MIDI out to the kit,
+  `Transport` (song player UI: waveform scrubber, loop, speed, mix), `NotationView` (WKWebView + `Resources/notation/notation.html`, VexFlow), views (`PracticeView`,
+  `TakeView`, `SongView`, `KitView`, `SettingsView`).
+- `transcriber/` — the chart maker (Python, own environment; `scripts/install-transcriber.sh`): Demucs separation +
+  ADTOF hits (or the built-in NMF finder) in `localdrum_transcribe.py` (`--serve` for the app), `evaluate.py`
+  (F1 against a truth file — smoke tests only), `tune.py` (dev tool for the built-in finder). `scripts/render-test-song.swift` renders test songs with known drums.
+- `Tests/LocaldrumKitTests/` — Swift Testing. `scripts/build.sh` — app bundle. `scripts/fake-kit.swift` — virtual kit.
+- `docs/take-format.md` — every file format.
+
+## Rules
+- **One clock.** Hits (MIDI host timestamps), clicks (render host time + device latency) and video (first frame,
+  capture clock → host clock) are all mach host time. Never timestamp with `Date()` or "when the main thread saw
+  it" — that adds 0–20 ms of jitter and breaks scoring.
+- **No Objective-C exceptions.** AVFoundation reports misuse (playing an unconnected player node, connecting with
+  a bad format, …) by raising, which Swift can't recover from — the app then fails in odd places later. Only call
+  `play()` on nodes you connected and scheduled; check formats before connecting.
+- **Timers on the main actor** hop with `Task { @MainActor in … }`, not `MainActor.assumeIsolated`.
+- **Real-time code stays real-time.** The `AVAudioSourceNode` render block only touches its `Mutex` state: no
+  allocation-heavy work, no locks shared with the UI beyond that, no logging.
+- **Formats are versioned.** `take.json` (`localdrum.take/1`) and `*_drums.json` (`localdrum.drums/1`) are read by
+  other tools (localcut). Add fields only with defaults; change meaning only with a new schema version;
+  `<stem>_beats.json` must stay compatible with localcut's beat files.
+- **The chart is the player's.** Never change a chart without an explicit accept; write a new version for every
+  change; keep every version. Takes only ever *propose*.
+- **Songs, not services.** Describe song features generically ("the song that's playing", "your music app").
+  Song recordings are the user's, on their Mac only (song folder, kept by default, Settings › Charts): never
+  upload them, never put them (or any song-derived file) in the repository, tests or docs.
+- **Charts come from the whole recording**, not from pieces as it plays (the user's decision: consistency across the
+  song beats early drafts).
+- **Pick transcription models by published results on real music** (MDB-Drums, ENST, RBMA, ADTOF sets), not by
+  our own renders. `scripts/render-test-song.swift` + `transcriber/evaluate.py` are smoke tests (the pipeline runs,
+  times line up, classes aren't swapped) — never tune thresholds on them or quote them as accuracy.
+- **Licences of models.** ADTOF is non-commercial: install it from upstream in the user's environment, never
+  vendor its code or weights, keep the built-in finder working without it.
+- **Animate where you draw.** Playback cursors run on the page's / view's own frame clock from an anchor (position,
+  speed, loop); Swift only sends anchors on changes and ~1×/s. Never push positions at a high rate across bridges.
+- **Simple UI.** Few controls on screen, plain words ("In time", "Tendency", "Steadiness"), system components and
+  Liquid Glass for floating controls only (not on content). Every number on screen must be explainable in a sentence.
+- **Docs ship with the change** — README (features, shortcuts, CLI), docs/take-format.md (any file change),
+  TODO.md, CLI help (`main.swift` header + usage), this file, version (`scripts/build.sh` VERSION).
+- **English** everywhere (code, UI, docs, commits, file names).
+- **Generic only.** Nothing from anyone's own kit, takes, songs, videos, names or paths — in code, tests, docs,
+  examples or commits. No device brands in code: kit presets other than General MIDI are user files
+  (`~/.config/localdrum/kits/*.json`).
+- **License: GPL-3.0-only.** Code you copy must be GPLv3-compatible, with its notice added to
+  THIRD_PARTY_NOTICES.md. Non-commercial or unlicensed code (e.g. ADTOF models, repos without a licence) may be
+  read for ideas only.
+
+## Before you finish
+```bash
+swift test
+scripts/build.sh                                   # if Sources/Localdrum changed
+T=$(mktemp -d); swift scripts/fake-kit.swift 120 10 & LOCALDRUM_TAKES=$T LOCALDRUM_SELFTEST=10 .build/debug/LocaldrumApp
+#   → "SELFTEST … 100% in time · centred · ±0 ms · 120 BPM" (free play; set "mode" in a LOCALDRUM_HOME settings.json)
+```
+For UI changes, look at it: `LOCALDRUM_SHOW=kit|latest|song|exercise` opens a page at launch;
+`LOCALDRUM_FIXTURE_DIR=<dir> swift test --filter writeDemoLibraryIfAsked` writes a demo song library to open.

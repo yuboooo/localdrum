@@ -1,0 +1,7 @@
+# localdrum chart maker — installed by scripts/install-transcriber.sh into its own environment
+demucs==4.0.1          # drum separation (MIT)
+torch>=2.4             # demucs backend (BSD); uses the Apple GPU (MPS)
+torchaudio>=2.4
+librosa>=0.10          # beat tracking, onsets (ISC)
+soundfile>=0.12        # WAV I/O (BSD)
+numpy

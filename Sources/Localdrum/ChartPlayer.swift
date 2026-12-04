@@ -1,0 +1,277 @@
+import CoreMIDI
+import Foundation
+import LocaldrumKit
+import Observation
+
+/// The song player: the song's recording and its chart together, like an editor's transport — play / pause,
+/// seek anywhere, loop a range, slow down (pitch kept), balance song and drums.
+///
+/// *This Mac* renders the chart to audio and plays it on the same timeline as the recording (sample-locked).
+/// *Your kit* sends the chart as MIDI to the drum module, early by the Mac's output latency so it lines up with the
+/// recording you hear from the Mac. *Follow Spotify* plays the chart along with the music app instead.
+@MainActor @Observable
+final class ChartPlayer {
+    enum Sound: String, CaseIterable, Identifiable {
+        case mac, kit
+        var id: String { rawValue }
+    }
+
+    private(set) var isPlaying = false
+    /// following the music app instead of playing the recording
+    private(set) var followsMusicApp = false
+    var sound: Sound = .mac { didSet { if oldValue != sound { restart() } } }
+    var speed = 1.0 { didSet { if oldValue != speed { restart() } } }
+    var loop: ClosedRange<Double>? { didSet { if oldValue != loop { restart() } } }
+    /// the song's music without its drums (or the whole song, if it hasn't been split)
+    var musicVolume: Float = 1 { didSet { applyMix() } }
+    /// the song's own drums
+    var songDrumsVolume: Float = 1 { didSet { applyMix() } }
+    /// the chart's drums
+    var chartVolume: Float = 1 { didSet { applyMix() } }
+
+    enum MixPreset: String, CaseIterable, Identifiable {
+        case full, drumless, songDrums, chart, songAndChart
+        var id: String { rawValue }
+        var name: String {
+            switch self {
+            case .full: "The song"
+            case .drumless: "Without drums — play them yourself"
+            case .songDrums: "Only the song's drums"
+            case .chart: "Only the chart"
+            case .songAndChart: "The song + the chart"
+            }
+        }
+        /// a word for the button
+        var short: String {
+            switch self {
+            case .full: "Song"
+            case .drumless: "No drums"
+            case .songDrums: "Song's drums"
+            case .chart: "Chart"
+            case .songAndChart: "Song + chart"
+            }
+        }
+        var levels: (Float, Float, Float) {
+            switch self {
+            case .full: (1, 1, 0)
+            case .drumless: (1, 0, 0)
+            case .songDrums: (0, 1, 0)
+            case .chart: (0, 0, 1)
+            case .songAndChart: (1, 1, 1)
+            }
+        }
+    }
+
+    func apply(_ p: MixPreset) {
+        (musicVolume, songDrumsVolume, chartVolume) = p.levels
+    }
+
+    var preset: MixPreset? { MixPreset.allCases.first { $0.levels == (musicVolume, songDrumsVolume, chartVolume) } }
+
+    private func applyMix() { model?.audio.setMix(music: musicVolume, songDrums: songDrumsVolume, chart: chartVolume) }
+
+    /// what is loaded
+    private(set) var songID: String?
+    @ObservationIgnored private var song: Song?
+    @ObservationIgnored private var chart: Chart?
+    @ObservationIgnored private var folder: SongFolder?
+    @ObservationIgnored private var recording: URL?
+
+    // playback clock
+    @ObservationIgnored private var startHost = 0.0
+    @ObservationIgnored private var startT = 0.0
+    @ObservationIgnored private var pausedAt = 0.0
+    @ObservationIgnored private var rendered = false
+    @ObservationIgnored private var timer: Timer?
+    // MIDI (kit)
+    @ObservationIgnored private var notes: [(t: Double, note: UInt8, vel: UInt8)] = []
+    @ObservationIgnored private var scheduledUntil = 0.0          // virtual seconds already sent
+    @ObservationIgnored private let midi = MIDIOut()
+    @ObservationIgnored weak var model: AppModel?
+
+    init(model: AppModel) { self.model = model }
+
+    var duration: Double { song?.duration ?? 0 }
+    var hasRecording: Bool { recording.map { FileManager.default.fileExists(atPath: $0.path) } ?? false }
+
+    /// Load a song and its chart (keeps position if it's the same song).
+    func load(song: Song, chart: Chart, folder: SongFolder, kit: KitMap) {
+        let same = songID == song.id && self.chart?.version == chart.version && self.chart?.notes.count == chart.notes.count
+        if songID != song.id { stop(); loop = nil }
+        self.song = song
+        self.chart = chart
+        self.folder = folder
+        songID = song.id
+        recording = folder.recordingFile
+        if !same, let grid = song.grid {
+            notes = chart.notes.map { n in
+                let num = kit.notes(for: n.piece).first ?? KitMap.generalMIDI.notes(for: n.piece).first ?? 38
+                return (grid.time(atPosition: n.pos), UInt8(num), UInt8(max(1, min(127, n.velocity))))
+            }.sorted { $0.t < $1.t }
+            if isPlaying { restart() }
+        }
+    }
+
+    // MARK: position
+
+    /// Song time now. Polled by the views (not observed: no page redraws while playing).
+    var position: Double {
+        guard isPlaying else { return pausedAt }
+        if followsMusicApp { return model?.nowPlaying.map { $0.position(at: HostClock.now()) } ?? pausedAt }
+        return songTime(virtual: max(0, HostClock.now() - startHost) * speed)
+    }
+
+    /// song time at `v` seconds of (speed-scaled) playback since the start: on to the loop's end, then round the loop
+    private func songTime(virtual v: Double) -> Double {
+        let t = startT + v
+        guard let l = loop, t > l.upperBound, l.upperBound > l.lowerBound else { return t }
+        return l.lowerBound + (t - l.upperBound).truncatingRemainder(dividingBy: l.upperBound - l.lowerBound)
+    }
+
+    // MARK: transport
+
+    func toggle() { isPlaying ? pause() : play() }
+
+    func play(from t: Double? = nil) {
+        guard song != nil, chart != nil else { NSLog("localdrum: play — nothing loaded"); return }
+        let from = t ?? pausedAt
+        start(at: (from >= duration - 0.5) ? 0 : from, followMusicApp: false)
+    }
+
+    /// Play the chart along with the song in the music app (it must be playing this song).
+    func followMusicApp() { start(at: model?.nowPlaying?.position ?? 0, followMusicApp: true) }
+
+    func pause() {
+        pausedAt = position
+        halt()
+    }
+
+    /// Stop and go back to the start.
+    func stop() {
+        halt()
+        pausedAt = 0
+    }
+
+    /// Jump to song time `t` (keeps playing if playing).
+    func seek(to t: Double) {
+        let c = max(0, min(duration, t))
+        if isPlaying && !followsMusicApp { start(at: c, followMusicApp: false) } else { pausedAt = c }
+    }
+
+    private func restart() { if isPlaying && !followsMusicApp { start(at: position, followMusicApp: false) } }
+
+    private func halt() {
+        timer?.invalidate()
+        timer = nil
+        if rendered || hasRecording { model?.audio.stopSong() }
+        isPlaying = false
+        followsMusicApp = false
+    }
+
+    private func start(at from: Double, followMusicApp follow: Bool) {
+        halt()
+        guard let song, let chart, let folder, let audio = model?.audio else { NSLog("localdrum: start — not ready"); return }
+        if let l = loop, !follow, from < l.lowerBound - 0.01 || from > l.upperBound { loop = nil }
+        startT = from
+        startHost = HostClock.now() + 0.2
+        followsMusicApp = follow
+        rendered = false
+        applyMix()
+        if !follow {
+            let drums = sound == .mac && chartVolume > 0
+                ? ChartRenderer.render(chart, song: song, kit: model?.settings.kit ?? .generalMIDI, folder: folder) : nil
+            rendered = drums != nil
+            let split = folder.hasStems
+            let tracks = AudioEngine.Tracks(song: hasRecording && !split ? recording : nil,
+                                            music: split ? folder.musicStemFile : nil, songDrums: split ? folder.drumsStemFile : nil,
+                                            chart: drums)
+            let ok = audio.play(tracks, from: from, loop: loop, rate: speed, atHost: startHost)
+            if !ok, sound == .mac, chartVolume > 0 { return }
+        }
+        if sound == .kit { midi.connect(preferring: model?.deviceName) }
+        scheduledUntil = 0
+        isPlaying = true
+        timer = Timer.scheduledTimer(withTimeInterval: 0.02, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.tick() }
+        }
+    }
+
+    private func tick() {
+        let now = HostClock.now()
+        if !followsMusicApp, loop == nil, position >= duration { stop(); return }
+        guard (sound == .kit && chartVolume > 0) || followsMusicApp else { return }   // rendered audio needs nothing from us
+        if followsMusicApp {
+            guard let tr = model?.nowPlaying, tr.playing else { return }
+            // send what the music app will play in the next 250 ms
+            let delay = (model?.settings.songDelayMs ?? 0) / 1000 + (model?.audio.outputLatency ?? 0)
+            let a = tr.position(at: now), b = tr.position(at: now + 0.25)
+            for n in notes where n.t >= max(a, scheduledUntil) && n.t < b {
+                emit(n, at: tr.host + (n.t - tr.position) + delay)
+            }
+            scheduledUntil = b
+            return
+        }
+        // the recording plays from the Mac; the kit sounds at once: send early by the output latency
+        let lag = model?.audio.outputLatency ?? 0
+        let v0 = scheduledUntil, v1 = max(0, now + 0.25 - startHost) * speed
+        guard v1 > v0 else { return }
+        // walk the virtual timeline [v0, v1) in pieces that don't cross a loop seam
+        var v = v0
+        while v < v1 {
+            let t = songTime(virtual: v)
+            let segEnd = loop.map { $0.upperBound } ?? .infinity
+            let step = min(v1 - v, segEnd - t)
+            guard step > 0 else { v += 0.001; continue }
+            for n in notes where n.t >= t && n.t < t + step {
+                emit(n, at: startHost + (v + (n.t - t)) / speed + lag)
+            }
+            v += step
+        }
+        scheduledUntil = v1
+    }
+
+    private func emit(_ n: (t: Double, note: UInt8, vel: UInt8), at host: Double) {
+        guard host > HostClock.now() - 0.03 else { return }
+        if sound == .kit {
+            midi.send(note: n.note, velocity: n.vel, at: host)
+        } else {
+            let a = model?.audio
+            DispatchQueue.main.asyncAfter(deadline: .now() + max(0, host - HostClock.now())) { a?.preview(note: n.note, velocity: n.vel) }
+        }
+    }
+}
+
+/// MIDI out to the drum module (its USB MIDI input plays its own sounds), with host-time scheduling.
+final class MIDIOut {
+    private var client = MIDIClientRef()
+    private var port = MIDIPortRef()
+    private var dest: MIDIEndpointRef = 0
+
+    func connect(preferring name: String?) {
+        if client == 0 {
+            MIDIClientCreateWithBlock("localdrum-out" as CFString, &client, nil)
+            MIDIOutputPortCreate(client, "out" as CFString, &port)
+        }
+        var found: MIDIEndpointRef = 0
+        for i in 0..<MIDIGetNumberOfDestinations() {
+            let d = MIDIGetDestination(i)
+            var n: Unmanaged<CFString>?
+            MIDIObjectGetStringProperty(d, kMIDIPropertyDisplayName, &n)
+            let s = (n?.takeRetainedValue() as String?) ?? ""
+            if let name, s == name { found = d; break }
+            if found == 0, !s.localizedCaseInsensitiveContains("IAC"), !s.localizedCaseInsensitiveContains("network") { found = d }
+        }
+        dest = found
+    }
+
+    func send(note: UInt8, velocity: UInt8, at host: Double) {
+        guard dest != 0 else { return }
+        let ticks = HostClock.ticks(host)
+        var list = MIDIPacketList()
+        var p = MIDIPacketListInit(&list)
+        let on: [UInt8] = [0x99, note, velocity], off: [UInt8] = [0x89, note, 0]
+        p = MIDIPacketListAdd(&list, MemoryLayout<MIDIPacketList>.size, p, ticks, 3, on)
+        p = MIDIPacketListAdd(&list, MemoryLayout<MIDIPacketList>.size, p, ticks + HostClock.ticks(0.06), 3, off)
+        MIDISend(port, dest, &list)
+    }
+}

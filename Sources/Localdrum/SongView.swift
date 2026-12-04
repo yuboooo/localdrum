@@ -1,0 +1,438 @@
+import LocaldrumKit
+import SwiftUI
+
+/// A song: its chart (your version of the drum part), changes waiting for you to accept or reject, the places that
+/// keep going wrong with exercises for them, the chart's history, and the takes played along with it.
+struct SongView: View {
+    @Environment(AppModel.self) private var model
+    let folder: SongFolder
+    @State private var data: SongData?
+    @State private var barWidth = 56.0
+    @State private var selectedBar: Int?
+
+    @State private var pickFile = false
+    @AppStorage("songChartStyle") private var style = "notation"
+
+    struct SongData {
+        var song: Song
+        /// the chart in use, or the draft while the song is being charted
+        var chart: Chart?
+        var isDraft: Bool
+        var audio: AudioChart?
+        var versions: [Chart]
+        var book: ProposalBook
+        var takes: [(TakeFolder, Take, TakeVsChart?)]
+        var spots: [TroubleSpot]
+    }
+
+    var body: some View {
+        Group {
+            if let d = data {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 24) {
+                        header(d)
+                        chartTimeline(d)
+                        if !d.book.pending.isEmpty { proposals(d) }
+                        if !d.spots.isEmpty { trouble(d) }
+                        if !d.versions.isEmpty { history(d) }
+                        takesList(d)
+                    }
+                    .padding(24)
+                }
+                .navigationTitle(d.song.title)
+            } else {
+                ProgressView()
+            }
+        }
+        .task(id: model.songsRevision &+ model.chartMaker.revision) { data = load() }
+        .fileImporter(isPresented: $pickFile, allowedContentTypes: [.audio]) { r in
+            if case let .success(url) = r {
+                let ok = url.startAccessingSecurityScopedResource()
+                model.chartMaker.analyseFile(url, for: folder)
+                if ok { DispatchQueue.main.asyncAfter(deadline: .now() + 600) { url.stopAccessingSecurityScopedResource() } }
+            }
+        }
+    }
+
+    private func load() -> SongData? {
+        guard let song = try? folder.song() else { return nil }
+        let shown = SongLibrary.displayChart(folder)
+        let chart = shown?.chart
+        let takes = SongLibrary.takes(forSongID: song.id).map { f, t in
+            (f, t, chart.flatMap { ChartCompare.compare(take: t, chart: $0, song: song) })
+        }
+        let spots = (shown?.isDraft == false ? chart : nil).map { Coach.troubleSpots(takes.compactMap(\.2), song: song, chart: $0) } ?? []
+        return SongData(song: song, chart: chart, isDraft: shown?.isDraft ?? false, audio: folder.audioChart(), versions: folder.versions().compactMap(folder.chart).reversed(),
+                        book: folder.proposals(), takes: takes, spots: spots)
+    }
+
+    // MARK: header
+
+    private func header(_ d: SongData) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(d.song.title).font(.largeTitle.weight(.semibold))
+            HStack(spacing: 14) {
+                Label(d.song.artist, systemImage: "person")
+                if let bpm = d.song.bpm { Label("\(Int(bpm.rounded())) BPM", systemImage: "metronome") }
+                Label("\(d.song.barCount) bars", systemImage: "square.grid.4x3.fill")
+                Label(d.chart.map { "Chart v\($0.version)" } ?? "No chart yet", systemImage: "music.note.list")
+                if model.nowPlaying?.id == d.song.id {
+                    Label("Playing now", systemImage: "music.note").foregroundStyle(.tint)
+                }
+            }
+            .font(.callout)
+            .foregroundStyle(.secondary)
+            chartStatus(d).padding(.top, 6)
+        }
+    }
+
+    /// Where the chart stands, and what you can do about it.
+    @ViewBuilder
+    private func chartStatus(_ d: SongData) -> some View {
+        let cm = model.chartMaker
+        let charting = cm.songID == d.song.id && (cm.isListening || cm.phase == .making)
+        let pct = charting ? cm.progress : (model.recordedShare(folder) ?? 0)
+        if d.isDraft || d.chart == nil {
+            HStack(spacing: 14) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(cm.phase == .making && charting ? "Making the chart"
+                         : charting ? "Recording the song — \(Format.percent(pct))"
+                         : (pct > 0 ? "Recorded \(Format.percent(pct)) of the song" : "No chart yet"))
+                        .font(.headline)
+                    if cm.phase == .making && charting { ProgressView().progressViewStyle(.linear).frame(width: 260) }
+                    else { ProgressView(value: pct).frame(width: 260) }
+                    Text(cm.phase == .making && charting ? ((cm.working ?? "Working") + "… about a minute")
+                         : "Play the song in Spotify once, start to end (skipping around is fine). When the whole song is recorded, its chart is made from the recording.")
+                        .font(.callout).foregroundStyle(.secondary)
+                }
+                Spacer()
+                if charting {
+                    Button("Stop") { cm.stop() }
+                } else if model.nowPlaying?.id == d.song.id {
+                    Button(pct > 0 ? "Continue" : "Make a Chart") { model.makeChart() }.buttonStyle(.borderedProminent)
+                }
+                Menu("Other Ways") {
+                    Button("Use an Audio File of This Song…") { pickFile = true }
+                    if !d.takes.isEmpty {
+                        Menu("Use My Playing as the Chart") {
+                            ForEach(d.takes, id: \.0) { f, t, _ in
+                                Button(t.title ?? Format.date(t.createdAt)) { model.chartFromTake(f, in: folder) }
+                            }
+                        }
+                    }
+                }
+                .fixedSize()
+            }
+            .padding(14)
+            .background(Color.accentColor.opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
+        }
+    }
+
+    // MARK: chart
+
+    private func chartTimeline(_ d: SongData) -> some View {
+        let song = d.song
+        let grid = song.grid
+        let bpb = song.beatsPerBar
+        let notes: [(Double, Lane, Int, TimingGrade?)] = grid.map { g in
+            (d.chart?.notes ?? []).map { (g.time(atPosition: $0.pos), $0.piece.lane, $0.velocity, nil) }
+        } ?? []
+        let lines: [LaneCanvas.GridLine] = song.beats.enumerated().map { i, t in .init(t: t, kind: i % bpb == 0 ? .bar : .beat) }
+        let pendingBars = Set(d.book.pending.map(\.bar))
+        let troubleBars = Set(d.spots.flatMap { $0.firstBar..<($0.firstBar + $0.bars) })
+        let duration = max(1, song.duration)
+        // start a little before the first charted bar (songs often have an intro you don't play)
+        let firstBar = (d.chart?.notes.first?.pos).map { max(0, Int(floor($0 / Double(bpb))) - 2) } ?? 0
+        let from = grid.map { max(0, $0.time(atPosition: Double(firstBar * bpb))) } ?? 0
+        let barSeconds = song.bpm.map { 60 / $0 * Double(bpb) } ?? 2
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text(d.isDraft ? "Draft chart" : "Your chart").font(.title3.weight(.semibold))
+                Picker("", selection: $style) {
+                    Text("Notation").tag("notation")
+                    Text("Lanes").tag("lanes")
+                }
+                .pickerStyle(.segmented)
+                .frame(width: 170)
+                if d.isDraft { Text("still being written").foregroundStyle(.secondary) }
+                Spacer()
+                HStack(spacing: 12) {
+                    swatch(Color.accentColor.opacity(0.15), "Changes to review")
+                    swatch(Color.orange.opacity(0.18), "Keeps going wrong")
+                }
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                if style == "lanes" {
+                    Image(systemName: "minus.magnifyingglass").foregroundStyle(.secondary)
+                    Slider(value: $barWidth, in: 16...160).frame(width: 140)
+                    Image(systemName: "plus.magnifyingglass").foregroundStyle(.secondary)
+                }
+            }
+            if let chart = d.chart { Transport(song: song, chart: chart, folder: folder) }
+            if style == "notation", let chart = d.chart {
+                let player = model.chartPlayer!
+                NotationView(bars: NotationView.bars(chart: chart, song: song, pending: pendingBars, trouble: troubleBars),
+                             beatsPerBar: bpb, selected: selectedBar,
+                             beats: song.beats,
+                             clock: { .init(pos: player.position, playing: player.isPlaying && !player.followsMusicApp || player.isPlaying,
+                                            speed: player.followsMusicApp ? 1 : player.speed, loop: player.loop,
+                                            visible: player.isPlaying || player.position > 0.01) },
+                             onSelect: { b in
+                                 selectedBar = b
+                                 if let g = grid { player.seek(to: max(0, g.time(atPosition: Double(b * bpb)))) }
+                             })
+                    .frame(minHeight: 420)
+                    .background(.background.secondary, in: RoundedRectangle(cornerRadius: 16))
+            } else {
+            GeometryReader { geo in
+                ScrollView(.horizontal) {
+                    let width = max(geo.size.width, 90 + CGFloat((duration - from) / barSeconds) * barWidth)
+                    Canvas { ctx, size in
+                        let x0: CGFloat = 78, w = size.width - x0 - 12
+                        func x(_ t: Double) -> CGFloat { x0 + CGFloat((t - from) / (duration - from)) * w }
+                        if let g = grid {
+                            for bar in firstBar..<max(firstBar, song.barCount) {
+                                let a = x(g.time(atPosition: Double(bar * bpb))), b = x(g.time(atPosition: Double((bar + 1) * bpb)))
+                                let r = CGRect(x: a, y: 0, width: b - a, height: size.height)
+                                if troubleBars.contains(bar) { ctx.fill(Path(r), with: .color(.orange.opacity(0.18))) }
+                                if let audio = d.audio, d.isDraft || d.chart == nil, !audio.isCovered((g.time(atPosition: Double(bar * bpb)) + g.time(atPosition: Double((bar + 1) * bpb))) / 2) {
+                                    ctx.fill(Path(r), with: .color(.secondary.opacity(0.10)))        // not heard yet
+                                }
+                                if pendingBars.contains(bar) { ctx.fill(Path(r), with: .color(.accentColor.opacity(0.15))) }
+                                if bar == selectedBar { ctx.stroke(Path(r.insetBy(dx: 1, dy: 1)), with: .color(.accentColor), lineWidth: 2) }
+                                if (b - a) > 18 || bar % 4 == 0 {
+                                    ctx.draw(Text("\(bar + 1)").font(.caption2).foregroundStyle(.secondary),
+                                             at: CGPoint(x: a + 3, y: 2), anchor: .topLeading)
+                                }
+                            }
+                        }
+                        LaneCanvas.draw(ctx: ctx, size: size, from: from, to: duration, now: nil, hits: notes, grid: lines, labelWidth: x0)
+                    }
+                    .frame(width: width, height: geo.size.height)
+                    .contentShape(Rectangle())
+                    .onTapGesture { p in
+                        guard let g = grid else { return }
+                        let t = from + (Double(p.x) - 78) / Double(width - 90) * (duration - from)
+                        let bar = Int(floor(g.position(at: t) / Double(bpb)))
+                        selectedBar = bar >= 0 ? bar : nil
+                    }
+                }
+            }
+            .frame(height: 260)
+            .background(.background.secondary, in: RoundedRectangle(cornerRadius: 16))
+            }
+            if let bar = selectedBar, let chart = d.chart, !d.isDraft {
+                HStack {
+                    Text("Bar \(bar + 1)").font(.headline)
+                    Text("\(chart.notes(inBar: bar, beatsPerBar: bpb).count) notes").foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Practise this bar") {
+                        model.startExercise(Exercise(song: song, chart: chart, firstBar: bar, bars: 1, speed: 0.7, lanes: .all))
+                    }
+                    Button("Practise 2 bars") {
+                        model.startExercise(Exercise(song: song, chart: chart, firstBar: bar, bars: 2, speed: 0.7, lanes: .all))
+                    }
+                }
+            }
+        }
+    }
+
+    private func swatch(_ c: Color, _ t: String) -> some View {
+        HStack(spacing: 5) { RoundedRectangle(cornerRadius: 2).fill(c).frame(width: 12, height: 10); Text(t) }
+    }
+
+    // MARK: proposals
+
+    private func proposals(_ d: SongData) -> some View {
+        let byBar = Dictionary(grouping: d.book.pending, by: \.bar)
+        let trouble = Set(d.spots.flatMap { $0.firstBar..<($0.firstBar + $0.bars) })
+        let safe = byBar.filter { !trouble.contains($0.key) }.values.compactMap { $0.max { $0.takes.count < $1.takes.count } }
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Changes to review").font(.title3.weight(.semibold))
+                    Text("Bars you played differently from your chart. Accept the ones that are right; reject mistakes so they never come back.")
+                        .font(.callout).foregroundStyle(.secondary)
+                }
+                Spacer()
+                Button("Reject All", role: .destructive) { model.rejectProposals(d.book.pending.map(\.id), in: folder) }
+                if !safe.isEmpty {
+                Button(safe.count == byBar.count ? "Accept All" : "Accept \(safe.count) Safe") {
+                    // per bar, the version most takes agree on — but not bars that also keep going wrong
+                    model.acceptProposals(safe.map(\.id), in: folder)
+                }
+                .buttonStyle(.borderedProminent)
+                .help("Accepts every bar except those that also show up under “Keeps going wrong” — decide those one by one.")
+                }
+            }
+            ForEach(byBar.keys.sorted(), id: \.self) { bar in
+                ForEach(byBar[bar] ?? []) { p in
+                    ProposalRow(proposal: p, current: d.chart?.notes(inBar: bar, beatsPerBar: d.song.beatsPerBar) ?? [],
+                                beatsPerBar: d.song.beatsPerBar, suspicious: trouble.contains(bar),
+                                accept: { model.acceptProposals([p.id], in: folder) },
+                                reject: { model.rejectProposals([p.id], in: folder) })
+                }
+            }
+        }
+    }
+
+    // MARK: trouble spots
+
+    private func trouble(_ d: SongData) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Keeps going wrong").font(.title3.weight(.semibold))
+                Text("From your recent takes. Each exercise loops just those bars against the click.")
+                    .font(.callout).foregroundStyle(.secondary)
+            }
+            ForEach(d.spots) { s in
+                HStack(alignment: .center, spacing: 16) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(s.bars == 1 ? "Bar \(s.firstBar + 1)" : "Bars \(s.firstBar + 1)–\(s.firstBar + s.bars)")
+                            .font(.headline)
+                        Text("\(s.problem) · \(s.badTakes) of \(s.takes) takes").foregroundStyle(.secondary)
+                    }
+                    .frame(width: 260, alignment: .leading)
+                    ScrollView(.horizontal) {
+                        HStack {
+                            ForEach(s.exercises) { ex in
+                                Button("\(Int((ex.speed * 100).rounded()))% · \(ex.lanes.name)") { model.startExercise(ex) }
+                                    .buttonStyle(.bordered)
+                                    .disabled(ex.notes.isEmpty)
+                            }
+                        }
+                    }
+                }
+                .padding(14)
+                .background(Color.orange.opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
+            }
+        }
+    }
+
+    // MARK: history
+
+    private func history(_ d: SongData) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("History").font(.title3.weight(.semibold))
+            VStack(spacing: 0) {
+                ForEach(d.versions, id: \.version) { c in
+                    HStack {
+                        Text("v\(c.version)").font(.body.monospacedDigit().weight(.medium)).frame(width: 44, alignment: .leading)
+                        Text(c.message)
+                        Spacer()
+                        Text(Format.date(c.createdAt)).foregroundStyle(.secondary)
+                        if c.version == d.song.currentVersion {
+                            Text("In use").font(.caption.weight(.semibold)).foregroundStyle(.green)
+                                .frame(width: 90, alignment: .trailing)
+                        } else {
+                            Button("Use this version") { model.revert(folder, to: c.version) }
+                                .buttonStyle(.borderless)
+                                .frame(width: 90, alignment: .trailing)
+                        }
+                    }
+                    .padding(.vertical, 8)
+                    .padding(.horizontal, 14)
+                    Divider()
+                }
+            }
+            .background(.background.secondary, in: RoundedRectangle(cornerRadius: 12))
+        }
+    }
+
+    // MARK: takes
+
+    private func takesList(_ d: SongData) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Takes").font(.title3.weight(.semibold))
+            if d.takes.isEmpty {
+                Text("No takes yet.").foregroundStyle(.secondary)
+            }
+            ForEach(d.takes, id: \.0) { f, t, cmp in
+                Button { model.selection = .take(f.url) } label: {
+                    HStack {
+                        Text(t.title ?? Format.date(t.createdAt))
+                        Spacer()
+                        if let cmp {
+                            let exp = cmp.bars.map(\.expected).reduce(0, +), ok = cmp.bars.map(\.matched).reduce(0, +)
+                            if exp > 0 {
+                                Text("\(Format.percent(Double(ok) / Double(exp))) as charted · \(cmp.bars.count) bars")
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                        Text(Format.duration(t.duration)).foregroundStyle(.secondary).frame(width: 60, alignment: .trailing)
+                        Image(systemName: "chevron.right").foregroundStyle(.tertiary)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .padding(.vertical, 4)
+            }
+        }
+    }
+}
+
+/// One proposed bar: what the chart has now (grey) vs as you played it — added notes green, dropped notes red.
+struct ProposalRow: View {
+    let proposal: BarProposal
+    let current: [ChartNote]
+    let beatsPerBar: Int
+    /// the bar also keeps going wrong: this may be a habit, not the song
+    let suspicious: Bool
+    let accept: () -> Void
+    let reject: () -> Void
+
+    var body: some View {
+        let now = Set(current.map(\.key)), mine = Set(proposal.notes.map(\.key))
+        let added = proposal.notes.filter { !now.contains($0.key) }
+        let removed = current.filter { !mine.contains($0.key) }
+        HStack(spacing: 16) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Bar \(proposal.bar + 1)").font(.headline)
+                Text(current.isEmpty ? "New: \(proposal.notes.count) notes" : "+\(added.count)  −\(removed.count)")
+                    .foregroundStyle(.secondary).monospacedDigit()
+                Text("Played like this in \(proposal.takes.count) take\(proposal.takes.count == 1 ? "" : "s")")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            .frame(width: 190, alignment: .leading)
+            Canvas { ctx, size in
+                let lanes = LaneCanvas.lanes
+                let rowH = size.height / CGFloat(lanes.count)
+                let start = Double(proposal.bar * beatsPerBar)
+                func pt(_ n: ChartNote) -> CGPoint {
+                    let i = lanes.firstIndex(of: n.piece.lane == .other ? .snare : n.piece.lane) ?? 0
+                    return CGPoint(x: 6 + CGFloat((n.pos - start) / Double(beatsPerBar)) * (size.width - 12),
+                                   y: rowH * (CGFloat(i) + 0.5))
+                }
+                for b in 0...beatsPerBar {
+                    let x = 6 + CGFloat(b) / CGFloat(beatsPerBar) * (size.width - 12)
+                    var p = Path(); p.move(to: CGPoint(x: x, y: 0)); p.addLine(to: CGPoint(x: x, y: size.height))
+                    ctx.stroke(p, with: .color(.primary.opacity(b == 0 || b == beatsPerBar ? 0.3 : 0.12)), lineWidth: 1)
+                }
+                func dot(_ c: CGPoint, _ color: Color, filled: Bool) {
+                    let r = CGRect(x: c.x - 4.5, y: c.y - 4.5, width: 9, height: 9)
+                    if filled { ctx.fill(Path(ellipseIn: r), with: .color(color)) }
+                    else { ctx.stroke(Path(ellipseIn: r), with: .color(color), lineWidth: 1.5) }
+                }
+                for n in current where mine.contains(n.key) { dot(pt(n), .secondary, filled: true) }
+                for n in removed { dot(pt(n), .red, filled: false) }
+                for n in added { dot(pt(n), .green, filled: true) }
+            }
+            .frame(width: 260, height: 72)
+            .background(.background, in: RoundedRectangle(cornerRadius: 8))
+            if suspicious {
+                Label("This is also a bar that keeps going wrong. If your chart is right, reject this and practise the bar below.",
+                      systemImage: "exclamationmark.triangle.fill")
+                    .font(.callout)
+                    .foregroundStyle(.orange)
+                    .frame(maxWidth: 320, alignment: .leading)
+            }
+            Spacer()
+            Button("Reject", action: reject)
+            Button("Accept", action: accept).buttonStyle(.borderedProminent)
+        }
+        .padding(12)
+        .background(suspicious ? AnyShapeStyle(Color.orange.opacity(0.08)) : AnyShapeStyle(.background.secondary),
+                    in: RoundedRectangle(cornerRadius: 12))
+    }
+}

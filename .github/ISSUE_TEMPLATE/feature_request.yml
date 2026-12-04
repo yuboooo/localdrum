@@ -1,0 +1,8 @@
+name: Feature request
+description: An idea for practising, recording or charting
+labels: [enhancement]
+body:
+  - type: textarea
+    id: idea
+    attributes: { label: The idea, description: What you'd like to do, and why. }
+    validations: { required: true }

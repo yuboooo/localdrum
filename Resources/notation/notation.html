@@ -1,0 +1,404 @@
+<!doctype html>
+<!-- localdrum drum notation: renders a chart with VexFlow (MIT), following standard drum-set notation
+     (Weinberg, "Guide to Standardized Drumset Notation", as recommended by the Percussive Arts Society):
+     hands stems up, feet stems down; x noteheads for cymbals; one-bar repeat signs for repeated bars;
+     multi-bar rests for long empty stretches. Driven from Swift: render(data) and setClock({pos, playing, speed,
+     loop, visible}); the cursor then runs on requestAnimationFrame by itself (smooth at the display's rate),
+     gliding between the drawn notes, which light up as they sound. -->
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  :root { color-scheme: light dark; }
+  html, body { margin: 0; padding: 0; background: transparent; font: 12px -apple-system, sans-serif; }
+  #score { padding: 8px 12px 24px; }
+  svg { overflow: visible; }
+  .empty { color: #888; padding: 24px; font-size: 14px; }
+</style>
+<script src="vexflow.js"></script>
+</head>
+<body>
+<div id="score"></div>
+<script>
+const VF = VexFlow;
+const dark = matchMedia('(prefers-color-scheme: dark)').matches;
+const INK = dark ? '#e8e8ea' : '#1d1d1f';
+
+// piece → [key, hand?, open?]  (positions on the percussion staff, treble-clef letters)
+const MAP = {
+  kick:        ['f/4', false],
+  hihatPedal:  ['d/4/x2', false],
+  snare:       ['c/5', true],
+  snareRim:    ['c/5/x2', true],
+  tom1:        ['e/5', true],
+  tom2:        ['d/5', true],
+  tom3:        ['a/4', true],
+  tom4:        ['g/4', true],
+  hihatClosed: ['g/5/x2', true],
+  hihatOpen:   ['g/5/x2', true, true],
+  ride:        ['f/5/x2', true],
+  rideBell:    ['f/5/d2', true],
+  crash:       ['a/5/x2', true],
+  crash2:      ['b/5/x2', true],
+  splash:      ['a/5/x2', true],
+  other:       ['c/5', true],
+};
+
+let state = null;      // last data
+let layout = [];       // per bar: {x, w, y, bar, span}
+let events = [];       // drawn notes: {beat (absolute), x, els}
+let cursor = null, barMark = null;
+let clock = { pos: 0, perf: 0, speed: 1, playing: false, loop: null };
+let raf = null, lastLine = -1, lit = [];
+const PAD = 10;        // space inside each bar before the first and after the last slot
+
+function send(name, body) {
+  try { window.webkit.messageHandlers[name].postMessage(body); } catch (e) {}
+}
+
+function keyOfBar(b) { return b.notes.map(n => Math.round(n.pos * 12) + ':' + n.piece).sort().join(','); }
+
+// one voice of one bar → tickables (+ tuplets, beams)
+function voiceNotes(notes, bpb, up) {
+  const ticks = [], tuplets = [], beams = [], opens = [];
+  const stem = up ? VF.Stem.UP : VF.Stem.DOWN;
+  const restKey = up ? 'b/4' : 'f/4';
+  for (let beat = 0; beat < bpb; beat++) {
+    const inBeat = notes.filter(n => n.pos >= beat - 1e-6 && n.pos < beat + 1 - 1e-6);
+    const fr = n => n.pos - beat;
+    const triplet = inBeat.some(n => Math.abs(fr(n) * 4 - Math.round(fr(n) * 4)) > 0.05);
+    const slots = triplet ? 3 : 4;
+    const bySlot = new Map();
+    for (const n of inBeat) {
+      const s = Math.min(slots - 1, Math.round(fr(n) * slots));
+      if (!bySlot.has(s)) bySlot.set(s, []);
+      bySlot.get(s).push(n);
+    }
+    const group = [];
+    const mk = (pieces, dur, at) => {
+      const keys = [...new Set(pieces.map(p => (MAP[p] || MAP.other)[0]))];
+      const note = new VF.StaveNote({ keys, duration: dur, clef: 'percussion', stemDirection: stem });
+      note.__beat = at;
+      if (dur.includes('d')) VF.Dot.buildAndAttach([note], { all: true });
+      if (pieces.includes('hihatOpen')) opens.push(note);
+      return note;
+    };
+    const rest = dur => new VF.StaveNote({ keys: [restKey], duration: dur + 'r', clef: 'percussion', stemDirection: stem });
+    if (bySlot.size === 0) {
+      ticks.push(up ? rest('q') : new VF.GhostNote({ duration: 'q' }));
+      continue;
+    }
+    if (triplet) {
+      const t3 = [];
+      for (let s = 0; s < 3; s++) {
+        const ps = (bySlot.get(s) || []).map(n => n.piece);
+        const n = ps.length ? mk(ps, '8', beat + s / 3) : rest('8');
+        t3.push(n); ticks.push(n);
+      }
+      tuplets.push(new VF.Tuplet(t3, { numNotes: 3, notesOccupied: 2 }));
+      if (t3.filter(n => !n.isRest()).length >= 2) beams.push(t3.filter(n => !n.isRest()));
+      continue;
+    }
+    // straight sixteenths: each note lasts until the next one (or the end of the beat)
+    const occ = [...bySlot.keys()].sort((a, b) => a - b);
+    const dur = { 1: '16', 2: '8', 3: '8d', 4: 'q' };
+    if (occ[0] > 0) {                                  // leading rest
+      if (occ[0] === 1) ticks.push(rest('16'));
+      else if (occ[0] === 2) ticks.push(rest('8'));
+      else { ticks.push(rest('8')); ticks.push(rest('16')); }
+    }
+    occ.forEach((s, i) => {
+      const len = (i + 1 < occ.length ? occ[i + 1] : 4) - s;
+      const n = mk(bySlot.get(s).map(x => x.piece), dur[len], beat + s / 4);
+      ticks.push(n); group.push(n);
+    });
+    const beamable = group.filter(n => n.getDuration() !== 'q');
+    if (beamable.length >= 2) beams.push(beamable);
+  }
+  return { ticks, tuplets, beams, opens };
+}
+
+function render(data) {
+  const keepScroll = window.scrollY;
+  state = data;
+  const el = document.getElementById('score');
+  el.innerHTML = '';
+  layout = [];
+  events = [];
+  lit = [];
+  if (!data || !data.bars || data.bars.length === 0) {
+    el.innerHTML = '<div class="empty">No chart yet.</div>';
+    return;
+  }
+  const bpb = data.beatsPerBar || 4;
+  const width = Math.max(320, (data.width || document.body.clientWidth) - 24);
+  const perLine = Math.max(2, Math.min(6, Math.floor(width / 230)));
+  const lineH = 120;
+
+  // group bars into items: a bar, a repeat of the previous bar, or a run of empty bars
+  const items = [];
+  for (let i = 0; i < data.bars.length; i++) {
+    const b = data.bars[i];
+    if (b.notes.length === 0) {
+      let j = i;
+      while (j + 1 < data.bars.length && data.bars[j + 1].notes.length === 0 && !data.bars[j + 1].state) j++;
+      items.push({ kind: j > i ? 'rest' : 'bar', bars: data.bars.slice(i, j + 1) });
+      i = j;
+      continue;
+    }
+    const prev = data.bars[i - 1];
+    const repeat = prev && prev.notes.length > 0 && keyOfBar(prev) === keyOfBar(b) && !b.state;
+    items.push({ kind: repeat ? 'repeat' : 'bar', bars: [b] });
+  }
+
+  const lines = Math.ceil(items.length / perLine);
+  const renderer = new VF.Renderer(el, VF.Renderer.Backends.SVG);
+  renderer.resize(width + 12, lines * lineH + 30);
+  const ctx = renderer.getContext();
+  ctx.setFillStyle(INK); ctx.setStrokeStyle(INK);
+  const svg = el.querySelector('svg');
+
+  items.forEach((it, k) => {
+    const line = Math.floor(k / perLine), col = k % perLine;
+    const first = col === 0;
+    const extra = 50;                                   // the first bar of a line also carries the clef
+    const w0 = (width - extra) / perLine;
+    const w = first ? w0 + extra : w0;
+    const x = 6 + (first ? 0 : extra + col * w0), y = 20 + line * lineH;
+    const b0 = it.bars[0];
+    // background for state (to review / keeps going wrong / selected)
+    const bg = it.bars.find(b => b.state)?.state;
+    if (bg || it.bars.some(b => b.index === data.selected)) {
+      const r = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+      r.setAttribute('x', x); r.setAttribute('y', y + 14); r.setAttribute('width', w); r.setAttribute('height', 70);
+      r.setAttribute('rx', 6);
+      r.setAttribute('fill', bg === 'pending' ? 'rgba(10,132,255,0.14)' : bg === 'trouble' ? 'rgba(255,149,0,0.18)' : 'transparent');
+      if (it.bars.some(b => b.index === data.selected)) { r.setAttribute('stroke', '#0a84ff'); r.setAttribute('stroke-width', '2'); }
+      svg.insertBefore(r, svg.firstChild);
+    }
+    const stave = new VF.Stave(x, y, w);
+    stave.setNumLines(5);
+    if (first) stave.addClef('percussion');
+    if (k === 0) stave.addTimeSignature(bpb + '/4');
+    stave.setMeasure(b0.index + 1);
+    stave.setContext(ctx).draw();
+    const nx = stave.getNoteStartX() + PAD, nw = stave.getNoteEndX() - stave.getNoteStartX() - PAD * 2;
+    it.bars.forEach(b => layout.push({ bar: b.index, bar0: b0.index, x: nx, w: nw, y, span: it.bars.length }));
+
+    if (it.kind === 'rest') {
+      new VF.MultiMeasureRest(it.bars.length, { numberOfMeasures: it.bars.length }).setStave(stave).setContext(ctx).draw();
+      return;
+    }
+    if (it.kind === 'repeat') {
+      const rn = new VF.RepeatNote('1');
+      const v = new VF.Voice({ numBeats: bpb, beatValue: 4 }).setStrict(false).addTickables([rn]);
+      new VF.Formatter().joinVoices([v]).formatToStave([v], stave);
+      v.draw(ctx, stave);
+      return;
+    }
+    const hands = b0.notes.filter(n => (MAP[n.piece] || MAP.other)[1]);
+    const feet = b0.notes.filter(n => !(MAP[n.piece] || MAP.other)[1]);
+    if (hands.length === 0 && feet.length === 0) {
+      const v = new VF.Voice({ numBeats: bpb, beatValue: 4 }).setStrict(false)
+        .addTickables([new VF.StaveNote({ keys: ['b/4'], duration: 'wr', clef: 'percussion' })]);
+      new VF.Formatter().joinVoices([v]).formatToStave([v], stave);
+      v.draw(ctx, stave);
+      return;
+    }
+    const up = voiceNotes(hands, bpb, true), down = voiceNotes(feet, bpb, false);
+    const v1 = new VF.Voice({ numBeats: bpb, beatValue: 4 }).setStrict(false).addTickables(up.ticks);
+    const v2 = new VF.Voice({ numBeats: bpb, beatValue: 4 }).setStrict(false).addTickables(down.ticks);
+    const beams = [...up.beams, ...down.beams].map(g => new VF.Beam(g));
+    const fmt = new VF.Formatter();
+    fmt.joinVoices([v1, v2]).formatToStave([v1, v2], stave);
+    // time-proportional spacing (as in playback-following score apps): each note sits at its moment in the bar, so
+    // a cursor moving at constant speed passes exactly over the notes
+    const tcs = fmt.getTickContexts();
+    const barTicks = bpb * VF.RESOLUTION / 4;
+    const usable = stave.getNoteEndX() - stave.getNoteStartX() - PAD * 2;
+    for (const tick of tcs.list) {
+      const tc = tcs.map[tick];
+      tc.setX(PAD + (Number(tick) / barTicks) * usable);
+    }
+    v1.draw(ctx, stave); v2.draw(ctx, stave);
+    for (const n of [...up.ticks, ...down.ticks]) {
+      if (n.__beat === undefined) continue;
+      const e = n.getSVGElement ? n.getSVGElement() : null;
+      events.push({ beat: b0.index * bpb + n.__beat, x: n.getAbsoluteX() + 5, el: e });
+    }
+    beams.forEach(bm => bm.setContext(ctx).draw());
+    [...up.tuplets, ...down.tuplets].forEach(t => t.setContext(ctx).draw());
+    // open hi-hat: a small "o" above
+    up.opens.forEach(n => {
+      ctx.save(); ctx.setFont('Arial', 11); ctx.fillText('o', n.getAbsoluteX() + 2, stave.getYForLine(0) - 14); ctx.restore();
+    });
+  });
+
+  // click → bar
+  svg.addEventListener('click', ev => {
+    const p = svg.getBoundingClientRect();
+    const x = ev.clientX - p.left, y = ev.clientY - p.top;
+    const hit = layout.find(l => y >= l.y && y <= l.y + 100 && x >= l.x - 20 && x <= l.x + l.w + 10);
+    if (hit) send('bar', hit.bar);
+  });
+  events.sort((p, q) => p.beat - q.beat);
+  // merge simultaneous notes (hands + feet) into one event with several elements
+  const merged = [];
+  for (const e of events) {
+    const last = merged[merged.length - 1];
+    if (last && Math.abs(last.beat - e.beat) < 1e-3) { if (e.el) last.els.push(e.el); last.x = Math.min(last.x, e.x); }
+    else merged.push({ beat: e.beat, x: e.x, els: e.el ? [e.el] : [] });
+  }
+  events = merged;
+  const NS = 'http://www.w3.org/2000/svg';
+  // the cursor: a soft band of light, fading out to both sides — no outline
+  const defs = document.createElementNS(NS, 'defs');
+  defs.innerHTML = '<linearGradient id="glow" x1="0" x2="1" y1="0" y2="0">' +
+    '<stop offset="0" stop-color="#0a84ff" stop-opacity="0"/><stop offset="0.5" stop-color="#0a84ff" stop-opacity="0.28"/>' +
+    '<stop offset="1" stop-color="#0a84ff" stop-opacity="0"/></linearGradient>';
+  svg.insertBefore(defs, svg.firstChild);
+  cursor = document.createElementNS(NS, 'rect');
+  cursor.setAttribute('width', 28); cursor.setAttribute('height', 70);
+  cursor.setAttribute('fill', 'url(#glow)'); cursor.setAttribute('stroke', 'none');   // the svg's own stroke would outline it
+  cursor.setAttribute('visibility', 'hidden');
+  svg.insertBefore(cursor, defs.nextSibling);
+  barMark = null;
+  lastLine = -1;
+  window.scrollTo(0, keepScroll);
+  draw();
+}
+
+// beat → x for each line of music: the bar edges and every drawn note, joined by a monotone cubic
+// (Fritsch–Carlson), so the cursor passes through every note with no jolt in its speed
+let paths = [];        // per line: {y, pts: [[beat, x]], m: slopes}
+function buildPaths() {
+  const bpb = (state && state.beatsPerBar) || 4;
+  const byLine = new Map();
+  for (const l of layout) {
+    if (!byLine.has(l.y)) byLine.set(l.y, []);
+    const pts = byLine.get(l.y);
+    const k = l.bar - l.bar0;                       // place within a multi-bar item
+    const x0 = l.x + k / l.span * l.w, x1 = l.x + (k + 1) / l.span * l.w;
+    pts.push([l.bar * bpb, x0 + (l.span > 1 ? 0 : 0)]);
+    if (l.span === 1) for (const e of events) if (e.beat > l.bar * bpb + 1e-6 && e.beat < (l.bar + 1) * bpb - 1e-6) pts.push([e.beat, e.x]);
+    pts.push([(l.bar + 1) * bpb - 1e-3, x1]);
+  }
+  paths = [];
+  for (const [y, raw] of byLine) {
+    raw.sort((a, b) => a[0] - b[0]);
+    const pts = [];
+    for (const p of raw) { if (!pts.length || p[0] > pts[pts.length - 1][0] + 1e-4) pts.push(p); }
+    for (let i = 1; i < pts.length; i++) if (pts[i][1] < pts[i - 1][1]) pts[i][1] = pts[i - 1][1];   // never backwards
+    const n = pts.length, d = [], m = new Array(n).fill(0);
+    for (let i = 0; i < n - 1; i++) d.push((pts[i + 1][1] - pts[i][1]) / (pts[i + 1][0] - pts[i][0]));
+    if (n > 1) { m[0] = d[0]; m[n - 1] = d[n - 2]; }
+    for (let i = 1; i < n - 1; i++) m[i] = d[i - 1] * d[i] <= 0 ? 0 : (d[i - 1] + d[i]) / 2;
+    for (let i = 0; i < n - 1; i++) {
+      if (d[i] === 0) { m[i] = 0; m[i + 1] = 0; continue; }
+      const a = m[i] / d[i], b = m[i + 1] / d[i], h = a * a + b * b;
+      if (h > 9) { const t = 3 / Math.sqrt(h); m[i] = t * a * d[i]; m[i + 1] = t * b * d[i]; }
+    }
+    paths.push({ y, pts, m, from: pts[0][0], to: pts[n - 1][0] });
+  }
+}
+
+function xAt(path, beat) {
+  const p = path.pts, m = path.m;
+  let lo = 0, hi = p.length - 1;
+  if (beat <= p[0][0]) return p[0][1];
+  if (beat >= p[hi][0]) return p[hi][1];
+  while (hi - lo > 1) { const k = (lo + hi) >> 1; if (p[k][0] <= beat) lo = k; else hi = k; }
+  const h = p[hi][0] - p[lo][0], t = (beat - p[lo][0]) / h;
+  const t2 = t * t, t3 = t2 * t;
+  return (2 * t3 - 3 * t2 + 1) * p[lo][1] + (t3 - 2 * t2 + t) * h * m[lo] + (-2 * t3 + 3 * t2) * p[hi][1] + (t3 - t2) * h * m[hi];
+}
+
+// ---- playback cursor: runs on the display's frame clock; Swift only sends where/how fast (setClock) ----
+
+function beatAt(t) {                          // song seconds → beat position (beats from song beat 0)
+  const b = state && state.beats;
+  if (!b || b.length < 2) return 0;
+  if (t <= b[0]) return (t - b[0]) / (b[1] - b[0]);
+  const n = b.length;
+  if (t >= b[n - 1]) return n - 1 + (t - b[n - 1]) / (b[n - 1] - b[n - 2]);
+  let lo = 0, hi = n - 1;
+  while (hi - lo > 1) { const m = (lo + hi) >> 1; if (b[m] <= t) lo = m; else hi = m; }
+  return lo + (t - b[lo]) / (b[lo + 1] - b[lo]);
+}
+
+function nowPos() {
+  if (!clock.playing) return clock.pos;
+  let t = clock.pos + (performance.now() - clock.perf) / 1000 * clock.speed;
+  const l = clock.loop;
+  if (l && t > l[1] && l[1] > l[0]) t = l[0] + ((t - l[1]) % (l[1] - l[0]));
+  return t;
+}
+
+// pos: song seconds, playing, speed, loop: [a, b] or null; visible: show the cursor at all
+function setClock(c) {
+  if (c.playing && !clock.playing) lastLine = -1;
+  clock = { pos: c.pos, perf: performance.now(), speed: c.speed || 1, playing: !!c.playing, loop: c.loop || null, visible: c.visible };
+  if (!raf) raf = requestAnimationFrame(frame);
+}
+
+function frame() {
+  raf = null;
+  draw();
+  if (clock.playing) raf = requestAnimationFrame(frame);
+}
+
+let userScrolled = 0;
+window.addEventListener('wheel', () => { userScrolled = performance.now(); }, { passive: true });
+window.addEventListener('touchmove', () => { userScrolled = performance.now(); }, { passive: true });
+
+function draw() {
+  if (!cursor || !state) return;
+  if (!clock.visible) { cursor.setAttribute('visibility', 'hidden'); return; }
+  const bpb = state.beatsPerBar || 4;
+  const beat = beatAt(nowPos());
+  const bar = Math.floor(beat / bpb);
+  const L = layout.find(l => l.bar === bar);
+  if (!L) { cursor.setAttribute('visibility', 'hidden'); return; }
+  const f = (bar - L.bar0 + (beat - bar * bpb) / bpb) / L.span;       // 0…1 through the bar (or multi-bar rest)
+  const x = L.x + f * L.w;
+  const path = { y: L.y };
+  cursor.setAttribute('x', (x - 14).toFixed(1)); cursor.setAttribute('y', L.y + 16);
+  cursor.setAttribute('visibility', 'visible');
+  // paused: nothing stays lit
+  if (!clock.playing && lit.length) {
+    lit.forEach(e => { e.els.forEach(el => { el.style.fill = ''; el.style.stroke = ''; }); e.on = 0; });
+    lit = [];
+  }
+  // notes light up as they sound
+  if (clock.playing) {
+    const now = performance.now();
+    for (const e of events) {
+      if (e.beat <= beat && e.beat > beat - 0.12 && !e.on) {
+        e.on = now;
+        e.els.forEach(el => { el.style.transition = 'none'; el.style.fill = '#0a84ff'; el.style.stroke = '#0a84ff'; });
+        lit.push(e);
+      }
+    }
+    lit = lit.filter(e => {
+      if (now - e.on < 220) return true;
+      e.els.forEach(el => { el.style.transition = 'fill .3s, stroke .3s'; el.style.fill = ''; el.style.stroke = ''; });
+      e.on = 0;
+      return false;
+    });
+  }
+  // while playing, the line being played stays in view (a third of the way down); paused, the page is yours
+  if (clock.playing) {
+    const top = Math.max(0, L.y - window.innerHeight / 3);
+    const offscreen = L.y < window.scrollY || L.y + 100 > window.scrollY + window.innerHeight;
+    if (L.y !== lastLine || (offscreen && performance.now() - userScrolled > 400)) {
+      lastLine = L.y;
+      if (Math.abs(top - window.scrollY) > 40) window.scrollTo({ top, behavior: 'smooth' });
+    }
+  }
+}
+
+window.addEventListener('resize', () => { if (state) render(Object.assign({}, state, { width: document.body.clientWidth })); });
+send('ready', 1);
+</script>
+</body>
+</html>

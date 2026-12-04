@@ -1,0 +1,178 @@
+# localdrum
+
+**Practise on your electronic drum kit, see every hit, record it with video on one clock — on your Mac, offline.**
+
+Plug an e-kit into a Mac over USB. localdrum shows each hit as you play: which drum, how hard, and how many
+milliseconds early or late against the metronome, or against your own tempo in free play. Record a take, and the
+MIDI, the click and the camera are captured on the same clock, so clicking any hit jumps the video to that frame.
+Takes hand off to localcut (a companion local video editor) for editing drum videos cut to what you actually
+played.
+
+> Status: 0.3 — early. macOS 26+ on Apple Silicon. GPL-3.0.
+
+## What it does
+- **Live timing** — lanes per drum (crash, ride, hi-hat, toms, snare, kick), each hit coloured green / orange / red
+  (in time / close / off), an early–late meter, and three numbers: *In time* (share of hits within the window),
+  *Tendency* (average: early or late), *Steadiness* (spread, ± ms).
+- **Two ways to practise**
+  - *Metronome* — a sample-accurate click (accent on 1, 2/4–7/4, judged on quarters, eighths, triplets, sixteenths
+    or sextuplets).
+  - *Free play* — no click; your tempo is found from your playing (beat tracking), and timing is judged against
+    your own, slowly drifting tempo.
+- **Practice tools** — *Speed trainer* (+N BPM every M bars, up to a limit) and *Gap click* (the click goes silent
+  for a few bars; you keep time, it keeps measuring).
+- **Recording** — one button. Each take is a folder with `take.json` (every hit, click and control change),
+  `take.mid` (opens in any DAW) and, if the camera is on, `video.mov` — your Mac's camera or an iPhone via
+  Continuity Camera. No audio matching needed: the first video frame is stamped on the same host clock as MIDI.
+- **Review** — the whole take on a timeline under the video (click to jump), numbers per drum, early/late and tempo
+  bar by bar.
+- **Kit** — General MIDI out of the box, your own presets (`~/.config/localdrum/kits/*.json`, matched to a
+  module by name), "Learn pads" (hit each pad when asked), a live monitor of what
+  the kit sends. Pads your kit has actually sent get a check; the rest are marked as preset guesses, and notes the
+  map doesn't know are listed so you can assign them.
+- **Latency calibration** — play along with 20 clicks; localdrum sets the click delay so that playing with the
+  click scores 0 ms (useful with Bluetooth headphones).
+- **Songs** — play a song in Spotify and localdrum shows what's playing, and whether it has a drum chart.
+  - **Charts made from the song** — press *Make a Chart*, or just start playing along (it starts by itself).
+    localdrum records the song while it plays (skipping around is fine; an unfinished recording is kept and
+    continued the next time the song plays). Once the whole song has been heard, the chart is made from the
+    complete recording in one go (about a minute): the drums are separated from the music (Demucs), every hit is
+    found and named (ADTOF), then written down the way a drummer would — snapped to the song's beat, one hi-hat at a
+    time, two hands and two feet, bars of the same groove made consistent. A notification says when it's ready.
+    The recording is kept in the song's folder (`recording.m4a`, lossless) for re-charting and practice — it stays
+    on this Mac (Settings › Charts; check your music service's terms). No way to play the song? *Other Ways ›
+    Use an Audio File* or *Use My Playing*.
+  - **Real drum notation** — the chart as standard drum-set notation (VexFlow; hands stems up, feet stems down,
+    × noteheads for cymbals, "o" for open hi-hat, one-bar repeat signs, multi-bar rests), or as lanes. Click a bar
+    to select it. Bars to review are tinted blue, bars that keep going wrong orange.
+  - **The song player** — the song's recording and its chart together, like an editor's transport: play / pause
+    (Space), back to the start, ← → by bar, where you are (bar · time); a waveform timeline with bar numbers — click
+    to jump, drag across to loop that stretch (snapped to bars, seamless); click a bar in the notation to jump there;
+    speed 50–100% (pitch kept); *Mix*: what you hear — the song, the song **without its drums** (play them
+    yourself), **only the song's drums** (hear how they're played), only the chart, or the song + the chart — or
+    set the three levels (music, the song's drums, the chart's drums) yourself. Sound: *This Mac* (default) renders the chart to
+    audio and plays it on the same timeline as the recording — locked to the sample, whatever the headphones;
+    *Your kit* sends MIDI to the module, early by the Mac's reported output latency; *Follow Spotify* plays the
+    chart along with the music app instead. The notation is spaced in proportion to time (equal bars, each
+    note at its moment), so the cursor — a soft band of light — moves at an even speed along the line and passes
+    exactly over the notes, which light up as they sound (animated at the display's frame rate). While playing, the
+    line being played stays in view; when paused, scroll anywhere.
+  - **Your chart, in versions** — record takes along with the song. Bars you play differently from the chart are
+    offered as *changes to review*: accept or reject each bar. Accepting writes a new version; nothing changes
+    behind your back, old versions stay, any version can be brought back. Unsteady bars and rejected changes are
+    never proposed; a change in a bar that also keeps going wrong is flagged as a probable habit, and *Accept Safe*
+    skips it.
+  - **Keeps going wrong** — bars that go wrong in several recent takes (missed notes, extra notes, wrong drum, or
+    late/early), with exercises: loop just those bars against the click at 70% / 85% / 100%, full kit, hands only
+    or feet only. The notes to play are drawn on the lanes; each pass is scored, and after two clean passes you're
+    offered 5% faster.
+- **Hand-off to localcut** — beats, downbeats and hits on the *video's* clock, in localcut's own beat-file format.
+
+## Install
+Needs macOS 26+, Apple Silicon and Xcode (Swift 6).
+```bash
+git clone <this repository> localdrum && cd localdrum
+scripts/build.sh --install      # → ~/Applications/localdrum.app, and the `localdrum` command in ~/.local/bin
+```
+Open localdrum, plug in your kit, press **Space** (metronome) or switch to **Free play** and just play.
+
+Charts from songs need a one-time setup of the chart maker (about 1 GB: Demucs, PyTorch, librosa and ADTOF, in
+their own environment under `~/.local/share/localdrum/transcriber`; ADTOF is for non-commercial use): **Settings › Charts › Set Up…**, or
+`scripts/install-transcriber.sh`. It needs [uv](https://docs.astral.sh/uv/) (`brew install uv`).
+
+macOS asks once for each: the camera and microphone (when you turn the camera on), reading what Spotify is playing
+(the song and its position), *System Audio Recording* (to record the song for its chart), and notifications (to say
+a chart is ready).
+
+## Using it
+| | |
+|---|---|
+| Start / stop the metronome | **Space** or ⌘↩ |
+| Record / stop | **⌘R** or the red button |
+| Tempo ±1 | ⌘↑ / ⌘↓, or click the number for a slider |
+| Kit mapping | sidebar › **Kit** › *Learn Pads* |
+| Strictness, latency, sound, camera | **localdrum › Settings…** (⌘,) |
+
+Judging windows (± ms from the nearest grid slot): Relaxed 20 / 45, Normal 15 / 35, Strict 8 / 20
+(green / orange; beyond is red).
+
+## Command line
+For you, scripts and AI agents. `<take>` is a take folder, its name (or the start of it), or `latest`.
+```
+localdrum list                          takes, newest first, with a one-line summary
+localdrum analyze <take> [--json] [--strict|--relaxed]
+                                        timing report: overall, per drum, per bar
+localdrum export <take> [--to <dir>]    localcut hand-off files (default: <take>/localcut/)
+localdrum path                          where takes and settings live
+```
+
+## Where things are
+- Takes: `~/Movies/localdrum/<yyyy-MM-dd-HHmmss>/` (set `LOCALDRUM_TAKES` to change). Under ~/Movies so
+  sandboxed editors such as DaVinci Resolve can read the videos.
+- Songs: `~/Movies/localdrum/songs/<title>-<id>/` — `song.json` (beat grid), `recording.m4a` (the song, lossless;
+  `recording-partial.*` while unfinished), `stem-drums.m4a` / `stem-music.m4a` (the song split into its drums and
+  the rest), `audio.json` (hits found in it), `charts/v001.json`… (chart versions),
+  `proposals.json` (changes to review).
+- Settings: `~/.config/localdrum/settings.json` (set `LOCALDRUM_HOME` to change).
+- File formats: [docs/take-format.md](docs/take-format.md).
+
+## With localcut
+`localdrum export <take>` (or **Export for localcut** in a take) writes, on the video's clock:
+- `<video>_beats.json` — the same format as localcut's `work/beats/<stem>_beats.json`: copy it there to cut to the
+  beat you really played instead of a detected one.
+- `<video>_drums.json` — every hit (drum, velocity, ms early/late) and every bar (tempo, in time %), for picking
+  the best take or cutting on fills.
+- `<video>.mid` — the performance, starting at the video's first frame.
+
+## How it works
+- **MIDI** — [SwiftMIDI](https://github.com/orchetect/swift-midi-io) listens to every MIDI source and reconnects
+  when the kit is unplugged and plugged in again. Each message keeps the driver's host timestamp.
+- **Metronome** — clicks are synthesised in an `AVAudioSourceNode` by counting samples (Apple's HelloMetronome
+  pattern), so each beat's output time is known exactly: render host time + frame offset + device latency.
+- **Camera** — `AVCaptureSession` → `AVAssetWriter`; the first frame's time is converted from the capture clock to
+  the host clock.
+- **Free-play tempo** — dynamic-programming beat tracking (Ellis 2007, the method behind librosa's `beat_track`) on
+  an onset envelope made from the hits, then a local linear fit, so slow drift is followed but no single hit pulls
+  the grid onto itself.
+- **Charts from audio** — a Core Audio process tap records the music app (stereo, at the device's real sample rate),
+  placed by the song's reported position: while recording, the position is read 10× a second and each block is
+  written only once the next reading confirms it; the ≤ 0.1 s around a jump is left out; and a stretch that starts
+  inside audio already recorded is lined up with it to the sample by cross-correlation (`SeamAligner`), so seams
+  don't click or stutter. The complete recording goes to `transcriber/localdrum_transcribe.py`
+  (a resident process):
+  - **ADTOF** finds the hits (Zehren et al. 2023, PyTorch port by X. Riley) — the best open drum transcription
+    model on real music (published onset F1 ≈ 0.88 on MDB-Drums, 0.84 on ENST). It detects kick, snare, toms,
+    hi-hat and cymbals; Demucs (htdemucs) separates the drums so the finer split can be measured on them: hi-hat
+    open/closed and crash/ride by how long they ring (after arXiv 2509.24853), toms by pitch over the whole song.
+    ADTOF's model is **CC BY-NC-SA 4.0 — personal, non-commercial use only**; the setup installs it from its own
+    repository, localdrum doesn't ship it. Without it (`LOCALDRUM_NO_ADTOF=1`) a built-in finder is used
+    (semi-adaptive NMF on the drum stem), which is clearly weaker.
+  - `ChartCleanup` (Swift) then writes it down like a drummer would: snapped to the song's beat, one hi-hat state
+    per slot, two hands and two feet, bars of the same groove made consistent.
+- **Kit sounds** (optional) — macOS's built-in General MIDI drum kit through `AVAudioUnitSampler`.
+
+## Developing
+```bash
+swift test                          # model, analysis, file formats
+scripts/build.sh --open             # build and open the app
+swift scripts/fake-kit.swift 120 10 # a virtual "Test Kit" MIDI source playing a groove (bpm, seconds, jitter ms)
+LOCALDRUM_TAKES=/tmp/t LOCALDRUM_SELFTEST=10 .build/debug/LocaldrumApp   # record 10 s, print the summary, quit
+LOCALDRUM_SHOW=kit|latest|song|exercise .build/debug/LocaldrumApp       # open a page at launch
+LOCALDRUM_FIXTURE_DIR=/tmp/demo swift test --filter writeDemoLibraryIfAsked   # a demo song library to look at
+# chart maker smoke test (does the pipeline run end to end? — not a quality measure: rendered GM drums aren't music)
+swift scripts/render-test-song.swift /tmp/s.wav /tmp/truth.json 120 16
+~/.local/share/localdrum/transcriber/bin/python transcriber/localdrum_transcribe.py /tmp/s.wav /tmp/raw.json
+.build/debug/localdrum clean-transcription /tmp/raw.json /tmp/clean.json
+~/.local/share/localdrum/transcriber/bin/python transcriber/evaluate.py /tmp/truth.json /tmp/clean.json
+LOCALDRUM_SELFTEST_CHART=/tmp/s.wav LOCALDRUM_TRANSCRIBER_SCRIPT=$PWD/transcriber/localdrum_transcribe.py .build/debug/LocaldrumApp
+```
+See [CONTRIBUTING.md](CONTRIBUTING.md) and [AGENTS.md](AGENTS.md) for the rules (the latter also for AI agents working on the code).
+
+## Roadmap
+See [TODO.md](TODO.md): rim / ride bell / pedal hi-hat, fixing a song's beat by hand, chart import, advice in
+words after a take, lessons and grooves with notation, iPad,
+progress over weeks, localcut integration on the localcut side (drum sidecar, FCPXML markers).
+
+## Licence
+GNU General Public License v3.0 only — see [LICENSE](LICENSE). Third-party code and methods:
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

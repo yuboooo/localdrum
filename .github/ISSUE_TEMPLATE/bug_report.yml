@@ -1,0 +1,18 @@
+name: Bug report
+description: Something doesn't work as described
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: Please don't attach your own songs, recordings or takes — describe them instead.
+  - type: input
+    id: macos
+    attributes: { label: macOS version, placeholder: "26.x" }
+    validations: { required: true }
+  - type: input
+    id: kit
+    attributes: { label: Drum kit / module family, placeholder: "e.g. a General MIDI module over USB" }
+  - type: textarea
+    id: what
+    attributes: { label: What happened, description: What you did, what you expected, what you saw. }
+    validations: { required: true }

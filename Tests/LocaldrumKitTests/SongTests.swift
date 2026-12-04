@@ -1,0 +1,192 @@
+import Foundation
+import Testing
+@testable import LocaldrumKit
+
+/// A take played along with a song: the song started 10 s before the take (offset +10), groove at 120 BPM.
+func songTake(bars: Int = 8, offset: Double = 10, jitterMs: Double = 2, skipKickInBar: Int? = nil, seed: UInt64 = 3) -> Take {
+    var (hits, _) = groove(bars: bars, period: { _ in 0.5 }, jitterMs: jitterMs, seed: seed)
+    // groove() starts at take time 1.0; song beat 0 is at song time 0 → shift so beat 0 of the song = take 1.0 - 10 + 10…
+    if let b = skipKickInBar {
+        let lo = 1.0 + Double(b * 4) * 0.5, hi = lo + 2.0
+        hits.removeAll { $0.piece == .kick && $0.t >= lo - 0.05 && $0.t < hi - 0.05 }
+    }
+    let dur = 1.0 + Double(bars) * 2 + 1
+    let ref = SongRef(id: "spotify:track:TEST123456", title: "Test Song", artist: "Nobody", duration: 200,
+                      segments: [.init(from: 0, to: dur, offset: offset)])
+    return Take(mode: .free, duration: dur, hits: hits, song: ref)
+}
+
+@Test func segmentsFromSamples() {
+    let samples = [(0.0, 5.0), (0.5, 5.51), (1.0, 6.0), (1.5, 6.49), (2.0, 30.0), (2.5, 30.5)]
+    let segs = SongRef.segments(from: samples.map { (take: $0.0, song: $0.1) })
+    #expect(segs.count == 2)
+    #expect(abs(segs[0].offset - 5) < 0.02)
+    #expect(abs(segs[1].offset - 28) < 0.02)
+    let ref = SongRef(id: "x", title: "t", artist: "a", duration: 100, segments: segs)
+    #expect(abs(ref.songTime(1.0)! - 6.0) < 0.02)
+    #expect(ref.songTime(1.8) == nil)
+}
+
+@Test func quantizerPrefersStraight() {
+    #expect(Quantizer.quantize(3.26) == 3.25)
+    #expect(Quantizer.quantize(3.34) == 3.0 + 1.0 / 3)     // clearly a triplet
+    #expect(Quantizer.quantize(3.30) == 3.25)               // ambiguous → straight
+    #expect(Quantizer.quantize(3.97) == 4.0)
+}
+
+@Test func firstTakeMakesGridAndProposals() throws {
+    let root = FileManager.default.temporaryDirectory.appending(path: "ld-songs-\(UUID().uuidString)")
+    let take = songTake()
+    let folder = try #require(try SongLibrary.ingest(take, name: "take-1", root: root))
+    let song = try folder.song()
+    #expect(song.title == "Test Song")
+    #expect(abs((song.bpm ?? 0) - 120) < 1)
+    #expect(song.beats.first! <= 0)
+    // no chart yet: the take waits instead of proposing
+    #expect(folder.proposals().pending.isEmpty)
+    #expect(try folder.song().currentVersion == nil)
+
+    // "use my playing as the chart" → v1
+    let v1 = try #require(try SongLibrary.chartFromTake(take, name: "take-1", in: folder))
+    #expect(v1.version == 1)
+    #expect(v1.notes(inBar: 7, beatsPerBar: 4).count == 12)    // 8 hi-hats + 2 kicks + 2 snares
+    #expect(try folder.song().currentVersion == 1)
+    #expect(folder.proposals().pending.isEmpty)
+
+    // the same groove again: nothing to propose
+    try SongLibrary.ingest(songTake(seed: 9), name: "take-2", root: root)
+    #expect(folder.proposals().pending.isEmpty)
+
+    // a take that leaves out the kicks in bar 3 proposes only that bar; reject it → never again
+    try SongLibrary.ingest(songTake(skipKickInBar: 3, seed: 11), name: "take-3", root: root)
+    let p = folder.proposals().pending
+    #expect(p.count == 1)
+    let rejectedBar = try #require(p.first).bar
+    try SongLibrary.reject(p.map(\.id), in: folder)
+    try SongLibrary.ingest(songTake(skipKickInBar: 3, seed: 12), name: "take-4", root: root)
+    #expect(folder.proposals().pending.allSatisfy { $0.bar != rejectedBar })
+
+    // revert keeps history growing
+    _ = try SongLibrary.accept([], in: folder)
+    let r = try #require(try SongLibrary.revert(to: 1, in: folder))
+    #expect(r.version == 2 && r.parent == 1)
+    #expect(folder.versions() == [1, 2])
+    try? FileManager.default.removeItem(at: root)
+}
+
+@Test func compareFindsMissedNotesAndTroubleSpots() throws {
+    let root = FileManager.default.temporaryDirectory.appending(path: "ld-songs-\(UUID().uuidString)")
+    let folder = try #require(try SongLibrary.ingest(songTake(), name: "t1", root: root))
+    try SongLibrary.chartFromTake(songTake(), name: "t1", in: folder)
+    let song = try folder.song(), chart = try #require(folder.currentChart())
+
+    let clean = try #require(ChartCompare.compare(take: songTake(seed: 5), chart: chart, song: song))
+    #expect(clean.bars.allSatisfy { $0.errors == 0 })
+
+    let sloppy = (0..<3).map { songTake(skipKickInBar: 4, seed: UInt64(20 + $0)) }
+    let comps = sloppy.compactMap { ChartCompare.compare(take: $0, chart: chart, song: song) }
+    let bar = try #require(comps[0].bars.first { $0.errors > 0 })
+    #expect(bar.missed.allSatisfy { $0.piece == .kick } && bar.missed.count == 2)
+
+    let spots = Coach.troubleSpots(comps, song: song, chart: chart)
+    let spot = try #require(spots.first)
+    #expect(spot.bars == 1 && spot.problem == "Kick missed")
+    #expect(spot.exercises.first?.lanes == .feet)          // the trouble is in the feet: start there
+    #expect(spot.exercises.first?.speed == 0.7)
+    #expect(spot.exercises.first?.notes.allSatisfy { $0.pos >= 0 && $0.pos < 4 } == true)
+    try? FileManager.default.removeItem(at: root)
+}
+
+/// Not a check: writes a demo library (one song, a chart, takes with mistakes, pending changes) into
+/// LOCALDRUM_FIXTURE_DIR, for looking at the app: LOCALDRUM_TAKES=<dir> LOCALDRUM_SHOW=song .build/debug/LocaldrumApp
+@Test func writeDemoLibraryIfAsked() throws {
+    guard let dir = ProcessInfo.processInfo.environment["LOCALDRUM_FIXTURE_DIR"] else { return }
+    let root = URL(filePath: dir)
+    let songs = SongLibrary.root(root)
+    func save(_ t: Take, _ i: Int) throws -> String {
+        let f = TakeStore.newFolder(at: Date(timeIntervalSince1970: 1_800_000_000 + Double(i) * 600), root: root)
+        try f.save(t)
+        return f.url.lastPathComponent
+    }
+    let first = songTake(bars: 12)
+    let n1 = try save(first, 0)
+    let folder = try #require(try SongLibrary.ingest(first, name: n1, root: songs))
+    try SongLibrary.chartFromTake(first, name: n1, in: folder)
+    for i in 1...3 {
+        let t = songTake(bars: 12, skipKickInBar: 6, seed: UInt64(40 + i))
+        try SongLibrary.ingest(t, name: try save(t, i), root: songs)
+    }
+}
+
+@Test func audioChartGrowsAndBecomesV1() throws {
+    let root = FileManager.default.temporaryDirectory.appending(path: "ld-audio-\(UUID().uuidString)")
+    let ref = SongRef(id: "spotify:track:AUDIO1", title: "Audio Song", artist: "X", duration: 40, segments: [])
+    let folder = try SongLibrary.folder(for: ref, root: root)
+    // a groove at 120 BPM as "heard" hits: 2 bars = 4 s
+    let (hits, _) = groove(bars: 20, period: { _ in 0.5 }, jitterMs: 3)
+    func notes(_ a: Double, _ b: Double) -> [AudioNote] {
+        hits.filter { $0.t >= a && $0.t < b }.map { AudioNote(t: $0.t, piece: $0.piece, velocity: $0.velocity, confidence: 0.8) }
+    }
+    #expect(try SongLibrary.addAudio(from: 0, to: 20, notes: notes(0, 20), method: "test", in: folder) == false)
+    #expect(abs((folder.audioChart()?.progress ?? 0) - 0.5) < 0.01)
+    #expect(try folder.song().currentVersion == nil)
+    let draft = try #require(SongLibrary.displayChart(folder))
+    #expect(draft.isDraft && !draft.chart.notes.isEmpty)
+    #expect(abs((try folder.song().bpm ?? 0) - 120) < 1)
+    // the rest arrives on a later play → v1
+    #expect(try SongLibrary.addAudio(from: 20, to: 40, notes: notes(20, 40), method: "test", in: folder) == true)
+    #expect(try folder.song().currentVersion == 1)
+    #expect(folder.audioChart()?.isComplete == true)
+    #expect(SongLibrary.displayChart(folder)?.isDraft == false)
+    try? FileManager.default.removeItem(at: root)
+}
+
+@Test func cleanupUsesRepetition() throws {
+    // 8 identical bars at 120 BPM; bar 5 is missing its 2nd kick and has a stray, unsure tom
+    let grid = try #require(Grid(beats: (0..<40).map { Double($0) * 0.5 }, subdivision: 4))
+    var raw: [AudioNote] = []
+    for bar in 0..<8 {
+        let t0 = Double(bar) * 2
+        for e in 0..<8 { raw.append(AudioNote(t: t0 + Double(e) * 0.25 + 0.006, piece: .hihatClosed, velocity: 70, confidence: 0.7)) }
+        raw.append(AudioNote(t: t0, piece: .kick, velocity: 100, confidence: 0.9))
+        if bar != 5 { raw.append(AudioNote(t: t0 + 1, piece: .kick, velocity: 100, confidence: 0.9)) }
+        raw.append(AudioNote(t: t0 + 0.5, piece: .snare, velocity: 100, confidence: 0.9))
+        raw.append(AudioNote(t: t0 + 1.5, piece: .snare, velocity: 100, confidence: 0.9))
+    }
+    raw.append(AudioNote(t: 10.75, piece: .tom1, velocity: 60, confidence: 0.3))
+    // also an impossible slot: hi-hat closed + open at once
+    raw.append(AudioNote(t: 0.25, piece: .hihatOpen, velocity: 60, confidence: 0.4))
+    let out = ChartCleanup.clean(raw, grid: grid, beatsPerBar: 4)
+    let bar5 = out.filter { $0.pos >= 20 && $0.pos < 24 }
+    #expect(bar5.filter { $0.piece == .kick }.count == 2)          // filled in from the family
+    #expect(!out.contains { $0.piece == .tom1 })                    // stray dropped
+    #expect(!out.contains { $0.piece == .hihatOpen })               // one hi-hat state per slot
+    #expect(out.filter { $0.pos < 4 }.count == 12)
+}
+
+@Test func tomsSortedByPitchOverTheSong() {
+    let ns = [90.0, 95, 150, 148, 240, 236].enumerated().map { AudioNote(t: Double($0.offset), piece: .tom2, velocity: 90, confidence: 0.7, pitch: $0.element) }
+    let out = AudioNote.sortToms(ns)
+    #expect(out.map(\.piece) == [.tom3, .tom3, .tom2, .tom2, .tom1, .tom1])
+    let two = AudioNote.sortToms([AudioNote(t: 0, piece: .tom2, velocity: 90, confidence: 1, pitch: 100),
+                                  AudioNote(t: 1, piece: .tom2, velocity: 90, confidence: 1, pitch: 200)])
+    #expect(two.map(\.piece) == [.tom3, .tom1])
+}
+
+@Test func seamAlignerFindsTheTrueOffset() throws {
+    // "music": a few tones plus noise bursts, 4 s at 44.1 kHz
+    var rng = LCG(s: 7)
+    let sr = 44_100
+    let song: [Float] = (0..<(4 * sr)).map { i in
+        let t = Double(i) / Double(sr)
+        let burst = (i % 11_025) < 600 ? Float(rng.gauss() * 0.3) : 0
+        return Float(sin(2 * .pi * 220 * t) * 0.3 + sin(2 * .pi * 331 * t) * 0.2) + burst
+    }
+    // the app believes the new stretch starts at 1.0 s, but it really starts 37 ms later
+    let guessed = sr, trueStart = sr + Int(0.037 * Double(sr)), maxLag = Int(0.1 * Double(sr))
+    let new = Array(song[trueStart..<(trueStart + 2 * sr)])
+    let existing = Array(song[(guessed - maxLag)..<(guessed + 2 * sr + maxLag)])
+    let m = try #require(SeamAligner.align(existing: existing, new: new, maxLag: maxLag))
+    #expect(m.lag == trueStart - guessed)
+    #expect(m.score > 0.99)
+}
