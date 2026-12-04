@@ -207,7 +207,8 @@ struct SongView: View {
                              onSelect: { b in
                                  selectedBar = b
                                  if let g = grid { player.seek(to: max(0, g.time(atPosition: Double(b * bpb)))) }
-                             })
+                             },
+                             onSpace: { player.toggle() })
                     .frame(minHeight: 420)
                     .background(.background.secondary, in: RoundedRectangle(cornerRadius: 16))
             } else {

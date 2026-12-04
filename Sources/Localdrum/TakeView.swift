@@ -20,7 +20,7 @@ struct TakeView: View {
                 VStack(alignment: .leading, spacing: 20) {
                     header(take, analysis)
                     if let player {
-                        VideoPlayer(player: player)
+                        PlayerView(player: player)
                             .frame(height: 360)
                             .clipShape(RoundedRectangle(cornerRadius: 14))
                     }
@@ -228,4 +228,16 @@ struct Legend: View {
     private func item(_ c: Color, _ t: String) -> some View {
         HStack(spacing: 5) { Circle().fill(c).frame(width: 8, height: 8); Text(t) }
     }
+}
+
+/// AVKit's AppKit player view. (SwiftUI's VideoPlayer crashes when an app built with a newer SDK runs on macOS 26.)
+struct PlayerView: NSViewRepresentable {
+    let player: AVPlayer
+    func makeNSView(context: Context) -> AVPlayerView {
+        let v = AVPlayerView()
+        v.player = player
+        v.controlsStyle = .inline
+        return v
+    }
+    func updateNSView(_ v: AVPlayerView, context: Context) { if v.player !== player { v.player = player } }
 }

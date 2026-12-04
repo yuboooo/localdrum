@@ -22,16 +22,35 @@ final class ChartPlayer {
     var sound: Sound = .mac { didSet { if oldValue != sound { restart() } } }
     var speed = 1.0 { didSet { if oldValue != speed { restart() } } }
     var loop: ClosedRange<Double>? { didSet { if oldValue != loop { restart() } } }
-    /// the song's music without its drums (or the whole song, if it hasn't been split)
-    var musicVolume: Float = 1 { didSet { applyMix() } }
-    /// the song's own drums
-    var songDrumsVolume: Float = 1 { didSet { applyMix() } }
-    /// the chart's drums
-    var chartVolume: Float = 1 { didSet { applyMix() } }
-    /// your take's drums (when a take is loaded with `listen(to:)`)
-    var mineVolume: Float = 1 { didSet { applyMix() } }
-    /// the take you're listening to: its name and its drums rendered
-    private(set) var mine: (name: String, url: URL)?
+    /// What you hear: the music (the song with its drums, without them, or none) and the drums on top (none, the
+    /// chart, or one of your takes).
+    enum Music: String, CaseIterable, Identifiable {
+        case song, drumless, off
+        var id: String { rawValue }
+        var name: String { switch self { case .song: "The song"; case .drumless: "Without drums"; case .off: "No music" } }
+    }
+    enum Drums: String, CaseIterable, Identifiable {
+        case off, chart, take
+        var id: String { rawValue }
+    }
+
+    var music: Music = .song { didSet { applyMix() } }
+    var drums: Drums = .chart { didSet { if oldValue != drums { restart() }; applyMix() } }
+    var musicLevel: Float = 1 { didSet { applyMix() } }
+    var drumsLevel: Float = 1 { didSet { applyMix() } }
+    /// the take whose drums play when `drums == .take`
+    private(set) var mine: (name: String, url: URL, folder: TakeFolder, tightened: Bool)?
+
+    private var chartVolume: Float { drums == .chart ? drumsLevel : 0 }
+
+    private func applyMix() {
+        let musicVol: Float = music == .off ? 0 : musicLevel
+        let songDrums: Float = music == .song ? musicLevel : 0
+        model?.audio.setMix(music: musicVol, songDrums: songDrums, chart: chartVolume, mine: drums == .take && mine != nil ? drumsLevel : 0)
+    }
+
+    /// Mute everything (tests), and back.
+    func setMuted(_ on: Bool) { (musicLevel, drumsLevel) = on ? (0, 0) : (1, 1) }
 
     // recording a take along with the song
     private(set) var isRecording = false
@@ -42,63 +61,15 @@ final class ChartPlayer {
     @ObservationIgnored var onTake: ((Take) -> Void)?
     var recordingSince: Double? { isRecording ? takeStartHost : nil }
 
-    enum MixPreset: String, CaseIterable, Identifiable {
-        case full, drumless, songDrums, chart, songAndChart, mine
-        var id: String { rawValue }
-        var name: String {
-            switch self {
-            case .full: "The song"
-            case .drumless: "Without drums — play them yourself"
-            case .songDrums: "Only the song's drums"
-            case .chart: "Only the chart"
-            case .songAndChart: "The song + the chart"
-            case .mine: "Your version — the song without its drums, and your take"
-            }
-        }
-        /// a word for the button
-        var short: String {
-            switch self {
-            case .full: "Song"
-            case .drumless: "No drums"
-            case .songDrums: "Song's drums"
-            case .chart: "Chart"
-            case .songAndChart: "Song + chart"
-            case .mine: "My version"
-            }
-        }
-        /// music, the song's drums, the chart, your take
-        var levels: (Float, Float, Float, Float) {
-            switch self {
-            case .full: (1, 1, 0, 0)
-            case .drumless: (1, 0, 0, 0)
-            case .songDrums: (0, 1, 0, 0)
-            case .chart: (0, 0, 1, 0)
-            case .songAndChart: (1, 1, 1, 0)
-            case .mine: (1, 0, 0, 1)
-            }
-        }
-    }
-
-    func apply(_ p: MixPreset) {
-        (musicVolume, songDrumsVolume, chartVolume, mineVolume) = p.levels
-    }
-
-    var preset: MixPreset? {
-        MixPreset.allCases.first { $0.levels == (musicVolume, songDrumsVolume, chartVolume, mine == nil ? 0 : mineVolume) }
-    }
-
-    private func applyMix() {
-        model?.audio.setMix(music: musicVolume, songDrums: songDrumsVolume, chart: chartVolume, mine: mine == nil ? 0 : mineVolume)
-    }
-
     // MARK: your take
 
     /// Record a take along with the song from where the playhead is (looping stops). Stop with `stopRecording()`.
     func record() {
         guard !isRecording, song != nil else { return }
         loop = nil
-        mine = nil
-        if folder?.hasStems == true { apply(.drumless) }          // you play the drums: hear the song without them
+        // you play the drums: hear the song without them, and no other drums
+        if folder?.hasStems == true { music = .drumless }
+        drums = .off
         if !isPlaying { play() }
         guard isPlaying, !followsMusicApp else { return }
         takeStartHost = HostClock.now()
@@ -137,10 +108,9 @@ final class ChartPlayer {
         onTake?(take)
     }
 
-    /// Listen to a take: its drums (as played, or tightened) with the song's music.
-    func listen(to folder: TakeFolder, take: Take, tightened: Bool) {
-        guard let song, let ref = take.song else { return }
-        // aligned: your drift against the song taken out, your feel kept; tightened: also halfway to the beat
+    /// Choose one of your takes as the drums (aligned to the song, or also tightened), rendering it if needed.
+    func useTake(_ folder: TakeFolder, take: Take, tightened: Bool) {
+        guard let song else { return }
         let guide = self.folder?.currentChart() ?? chart
         let lagRef = TakeCorrection.reference(audio: self.folder?.audioChart()?.notes, chart: guide, grid: song.grid)
         let hits = TakeCorrection.tightened(take, song: song, chart: guide, amount: tightened ? 0.5 : 0, reference: lagRef)
@@ -148,17 +118,17 @@ final class ChartPlayer {
         if !FileManager.default.fileExists(atPath: url.path) {
             guard ChartRenderer.render(hits.map { ($0.t, $0.piece, $0.velocity) }, duration: song.duration, to: url) != nil else { return }
         }
-        mine = (folder.url.lastPathComponent + (tightened ? " (tightened)" : ""), url)
-        apply(self.folder?.hasStems == true ? .mine : .full)
-        if self.folder?.hasStems != true { (chartVolume, mineVolume) = (0, 1) }
-        let from = ref.songRanges.first?.lowerBound ?? 0
-        play(from: max(0, from - 1))
+        mine = (Format.date(take.createdAt), url, folder, tightened)
+        if drums == .take { restart() } else { drums = .take }
+        applyMix()
     }
 
-    func stopListening() {
-        mine = nil
-        if preset == nil || preset == .mine { apply(.songAndChart) }
-        applyMix()
+    /// Listen to a take: the song without its drums (if split) and your drums, from where the take starts.
+    func listen(to folder: TakeFolder, take: Take, tightened: Bool) {
+        useTake(folder, take: take, tightened: tightened)
+        music = self.folder?.hasStems == true ? .drumless : .song
+        let from = take.song?.songRanges.first?.lowerBound ?? 0
+        play(from: max(0, from - 1))
     }
 
     /// what is loaded
@@ -275,15 +245,15 @@ final class ChartPlayer {
         rendered = false
         applyMix()
         if !follow {
-            let drums = sound == .mac && chartVolume > 0
+            let drums = sound == .mac && self.drums == .chart
                 ? ChartRenderer.render(chart, song: song, kit: model?.settings.kit ?? .generalMIDI, folder: folder, mine: line == .mine) : nil
             rendered = drums != nil
             let split = folder.hasStems
             let tracks = AudioEngine.Tracks(song: hasRecording && !split ? recording : nil,
                                             music: split ? folder.musicStemFile : nil, songDrums: split ? folder.drumsStemFile : nil,
-                                            chart: drums, mine: mine?.url)
+                                            chart: drums, mine: self.drums == .take ? mine?.url : nil)
             let ok = audio.play(tracks, from: from, loop: loop, rate: speed, atHost: startHost)
-            if !ok, sound == .mac, chartVolume > 0 { return }
+            if !ok, sound == .mac, self.drums == .chart { return }
         }
         if sound == .kit { midi.connect(preferring: model?.deviceName) }
         scheduledUntil = 0
@@ -296,7 +266,7 @@ final class ChartPlayer {
     private func tick() {
         let now = HostClock.now()
         if !followsMusicApp, loop == nil, position >= duration { stop(); return }
-        guard (sound == .kit && chartVolume > 0) || followsMusicApp else { return }   // rendered audio needs nothing from us
+        guard (sound == .kit && drums == .chart) || followsMusicApp else { return }   // rendered audio needs nothing from us
         if followsMusicApp {
             guard let tr = model?.nowPlaying, tr.playing else { return }
             // send what the music app will play in the next 250 ms
