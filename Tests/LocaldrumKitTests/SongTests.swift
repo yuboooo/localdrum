@@ -190,3 +190,40 @@ func songTake(bars: Int = 8, offset: Double = 10, jitterMs: Double = 2, skipKick
     #expect(m.lag == trueStart - guessed)
     #expect(m.score > 0.99)
 }
+
+@Test func takeCorrectionRemovesLeanAndSnapsToChart() throws {
+    let root = FileManager.default.temporaryDirectory.appending(path: "ld-corr-\(UUID().uuidString)")
+    let folder = try #require(try SongLibrary.ingest(songTake(), name: "t1", root: root))
+    try SongLibrary.chartFromTake(songTake(), name: "t1", in: folder)
+    let song = try folder.song(), chart = try #require(folder.currentChart())
+    // the same groove, played 25 ms late with ±8 ms jitter and a few double triggers
+    var late = songTake(jitterMs: 8, seed: 77)
+    late.hits = late.hits.map { var h = $0; h.t += 0.025; return h }
+    late.hits += late.hits.prefix(5).map { var h = $0; h.t += 0.012; h.velocity = 40; return h }
+    let (notes, report) = try #require(TakeCorrection.notes(late, song: song, chart: chart))
+    #expect(abs(report.shiftMs - 25) < 4)
+    #expect(report.dropped >= 5)
+    #expect(report.toChart > report.toGrid)
+    // bar by bar the corrected take equals the chart
+    for bar in 6...12 {
+        let a = Set(chart.notes(inBar: bar, beatsPerBar: 4).map(\.key))
+        let b = Set(notes.filter { Int(floor($0.pos / 4)) == bar }.map(\.key))
+        #expect(a == b, "bar \(bar)")
+    }
+    // so it proposes nothing
+    try SongLibrary.ingest(late, name: "late", root: root)
+    #expect(folder.proposals().pending.isEmpty)
+    // tightened halfway: half the jitter (and the lean) is gone
+    let half = TakeCorrection.tightened(late, song: song, chart: chart, amount: 0.5)
+    let grid = try #require(song.grid)
+    let dev = half.map { abs($0.t - grid.time(atPosition: Quantizer.quantize(grid.position(at: $0.t)))) * 1000 }.sorted()
+    #expect(dev[dev.count / 2] < 12)
+    try? FileManager.default.removeItem(at: root)
+}
+
+@Test func slowedDownTakesMapToSongTime() {
+    let seg = SongRef.Segment(from: 0, to: 20, offset: 30, rate: 0.7)
+    let ref = SongRef(id: "x", title: "t", artist: "a", duration: 100, segments: [seg])
+    #expect(abs(ref.songTime(10)! - 37) < 1e-9)          // 10 s into a take at 70% = 7 s into the song
+    #expect(ref.songRanges.first == 30...44)
+}

@@ -31,6 +31,7 @@ struct SongView: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 24) {
                         header(d)
+                        if let f = model.lastSongTake, let row = d.takes.first(where: { $0.0 == f }) { lastTakeBanner(d, row.0, row.1) }
                         chartTimeline(d)
                         if !d.book.pending.isEmpty { proposals(d) }
                         if !d.spots.isEmpty { trouble(d) }
@@ -341,31 +342,65 @@ struct SongView: View {
 
     // MARK: takes
 
+    private func lastTakeBanner(_ d: SongData, _ f: TakeFolder, _ t: Take) -> some View {
+        let report = TakeCorrection.notes(t, song: d.song, chart: d.isDraft ? nil : d.chart)?.report
+        let pending = d.book.pending.filter { $0.takes.contains(f.url.lastPathComponent) }.count
+        return HStack(spacing: 14) {
+            Image(systemName: "checkmark.circle.fill").font(.title2).foregroundStyle(.green)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Your take is saved — \(t.hits.count) hits").font(.headline)
+                Text((report.map { "Corrected for the chart: \($0.summary)." } ?? "")
+                     + (pending > 0 ? " \(pending) bar\(pending == 1 ? "" : "s") differ from the chart — review them below." : " It matches the chart."))
+                    .font(.callout).foregroundStyle(.secondary)
+            }
+            Spacer()
+            Button("Listen to My Version") { model.chartPlayer.listen(to: f, take: t, tightened: false) }
+                .buttonStyle(.borderedProminent)
+            Button { model.lastSongTake = nil } label: { Image(systemName: "xmark") }.buttonStyle(.borderless)
+        }
+        .padding(14)
+        .background(Color.green.opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
+    }
+
     private func takesList(_ d: SongData) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("Takes").font(.title3.weight(.semibold))
+            HStack {
+                Text("Your takes").font(.title3.weight(.semibold))
+                Spacer()
+                Text("Record one with ● in the player, along with the song.").font(.callout).foregroundStyle(.secondary)
+            }
             if d.takes.isEmpty {
                 Text("No takes yet.").foregroundStyle(.secondary)
             }
             ForEach(d.takes, id: \.0) { f, t, cmp in
-                Button { model.selection = .take(f.url) } label: {
-                    HStack {
-                        Text(t.title ?? Format.date(t.createdAt))
-                        Spacer()
+                HStack(spacing: 10) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(Format.date(t.createdAt))
                         if let cmp {
                             let exp = cmp.bars.map(\.expected).reduce(0, +), ok = cmp.bars.map(\.matched).reduce(0, +)
                             if exp > 0 {
-                                Text("\(Format.percent(Double(ok) / Double(exp))) as charted · \(cmp.bars.count) bars")
-                                    .foregroundStyle(.secondary)
+                                Text("\(Format.percent(Double(ok) / Double(exp))) of the chart's notes · \(cmp.bars.count) bars · \(Format.duration(t.duration))")
+                                    .font(.caption).foregroundStyle(.secondary)
                             }
                         }
-                        Text(Format.duration(t.duration)).foregroundStyle(.secondary).frame(width: 60, alignment: .trailing)
-                        Image(systemName: "chevron.right").foregroundStyle(.tertiary)
                     }
-                    .contentShape(Rectangle())
+                    Spacer()
+                    Button { model.chartPlayer.listen(to: f, take: t, tightened: false) } label: { Label("Listen", systemImage: "play.fill") }
+                        .help("Your drums as you played them, with the song's music")
+                    Button { model.chartPlayer.listen(to: f, take: t, tightened: true) } label: { Label("Tightened", systemImage: "wand.and.stars") }
+                        .help("Your drums, nudged halfway to the beat (your overall lean removed), with the song's music")
+                    Menu {
+                        Button("As Played") { model.exportVersion(f, tightened: false) }
+                        Button("Tightened") { model.exportVersion(f, tightened: true) }
+                    } label: { Label("Export", systemImage: "square.and.arrow.up") }
+                        .fixedSize()
+                        .help("Save your version (the song's music + your drums) as an audio file")
+                    Button { model.selection = .take(f.url) } label: { Image(systemName: "chevron.right") }
+                        .buttonStyle(.borderless)
+                        .help("Timing details")
                 }
-                .buttonStyle(.plain)
-                .padding(.vertical, 4)
+                .padding(.vertical, 6)
+                Divider()
             }
         }
     }

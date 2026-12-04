@@ -13,11 +13,15 @@ public struct SongRef: Codable, Sendable, Hashable {
         public var from: Double
         public var to: Double
         public var offset: Double
-        public init(from: Double, to: Double, offset: Double) {
+        /// song seconds per take second (< 1 when the song was slowed down); song time = take time · rate + offset
+        public var rate: Double?
+        public init(from: Double, to: Double, offset: Double, rate: Double? = nil) {
             self.from = from
             self.to = to
             self.offset = offset
+            self.rate = rate
         }
+        public func songTime(_ t: Double) -> Double { t * (rate ?? 1) + offset }
     }
     public var segments: [Segment]
 
@@ -31,11 +35,11 @@ public struct SongRef: Codable, Sendable, Hashable {
 
     /// Song time of a take time, or nil when the song wasn't playing then.
     public func songTime(_ takeTime: Double) -> Double? {
-        segments.first { takeTime >= $0.from - 0.05 && takeTime <= $0.to + 0.05 }.map { takeTime + $0.offset }
+        segments.first { takeTime >= $0.from - 0.05 && takeTime <= $0.to + 0.05 }.map { $0.songTime(takeTime) }
     }
 
     /// Song-time ranges this take covers.
-    public var songRanges: [ClosedRange<Double>] { segments.map { ($0.from + $0.offset)...($0.to + $0.offset) } }
+    public var songRanges: [ClosedRange<Double>] { segments.map { $0.songTime($0.from)...$0.songTime($0.to) } }
 
     /// Builds segments from (take time, song position) samples taken while the song played.
     /// Samples whose offset jumps by more than `jump` seconds start a new segment; each segment's offset is the

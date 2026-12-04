@@ -16,12 +16,18 @@ enum ChartRenderer {
             : FileManager.default.temporaryDirectory.appending(path: "localdrum-draft-\(UUID().uuidString).caf")
         if chart.version > 0, FileManager.default.fileExists(atPath: url.path) { return url }
         guard let grid = song.grid else { return nil }
+        let events = chart.notes.map { (grid.time(atPosition: $0.pos), $0.piece, $0.velocity) }
+        return render(events, duration: song.duration, to: url)
+    }
+
+    /// Hits (song seconds, drum, velocity) → audio file with the Mac's General MIDI kit.
+    static func render(_ hits: [(Double, DrumPiece, Int)], duration: Double, to url: URL) -> URL? {
         let sr = 44_100.0
-        let events = chart.notes.map { n -> (Double, UInt8, UInt8) in
-            let num = KitMap.generalMIDI.notes(for: n.piece).first ?? 38           // GM sounds: the Mac's kit is GM
-            return (grid.time(atPosition: n.pos), UInt8(num), UInt8(max(1, min(127, n.velocity))))
-        }.sorted { $0.0 < $1.0 }
-        let total = AVAudioFramePosition((max(song.duration, (events.last?.0 ?? 0) + 2)) * sr)
+        let events = hits.map { h -> (Double, UInt8, UInt8) in
+            let num = KitMap.generalMIDI.notes(for: h.1).first ?? 38                // GM sounds: the Mac's kit is GM
+            return (h.0, UInt8(num), UInt8(max(1, min(127, h.2))))
+        }.filter { $0.0 >= 0 }.sorted { $0.0 < $1.0 }
+        let total = AVAudioFramePosition((max(duration, (events.last?.0 ?? 0) + 2)) * sr)
         let engine = AVAudioEngine()
         let sampler = AVAudioUnitSampler()
         engine.attach(sampler)

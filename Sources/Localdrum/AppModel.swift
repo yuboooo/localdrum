@@ -165,6 +165,7 @@ final class AppModel {
         player.start { [weak self] t in Task { @MainActor in self?.trackChanged(t) } }
         if settings.recordVideo { Task { await enableCamera() } }
         chartPlayer = ChartPlayer(model: self)
+        chartPlayer.onTake = { [weak self] take in self?.saveSongTake(take) }
         runSelfTestIfAsked()
         // LOCALDRUM_SHOW=kit | latest | song | exercise — open a page at launch (for checking the UI without clicking)
         switch ProcessInfo.processInfo.environment["LOCALDRUM_SHOW"] {
@@ -180,7 +181,20 @@ final class AppModel {
                     let saved = (chartPlayer.musicVolume, chartPlayer.songDrumsVolume, chartPlayer.chartVolume)
                     (chartPlayer.musicVolume, chartPlayer.songDrumsVolume, chartPlayer.chartVolume) = (0, 0, 0)
                     chartPlayer.play(from: at)
+                    // LOCALDRUM_AUTORECORD=1: record a take meanwhile (pair with scripts/fake-kit.swift)
+                    let rec = ProcessInfo.processInfo.environment["LOCALDRUM_AUTORECORD"] != nil
+                    // a test take is never saved into the library: it only reports what it would have done
+                    let saveTake = chartPlayer.onTake
+                    if rec {
+                        chartPlayer.onTake = { take in
+                            let line = "AUTORECORD \(take.hits.count) hits, song from \(take.song?.segments.first?.offset ?? -1)"
+                            try? line.write(toFile: NSTemporaryDirectory() + "localdrum-autorecord.txt", atomically: true, encoding: .utf8)
+                        }
+                        chartPlayer.record()
+                        (chartPlayer.musicVolume, chartPlayer.songDrumsVolume) = (0, 0)
+                    }
                     try? await Task.sleep(for: .seconds(8))
+                    if rec { chartPlayer.stopRecording(); chartPlayer.onTake = saveTake }
                     chartPlayer.pause()
                     (chartPlayer.musicVolume, chartPlayer.songDrumsVolume, chartPlayer.chartVolume) = saved   // never left muted
                 }
@@ -380,6 +394,7 @@ final class AppModel {
     private func receive(_ m: MIDIHit) {
         switch m.kind {
         case let .control(cc, value):
+            chartPlayer?.recordControl(host: m.host, controller: cc, value: value)
             if var r = recording {
                 r.controls.append(ControlEvent(t: m.host - settings.inputLatencyMs / 1000 - r.startHost, controller: cc, value: value))
                 recording = r
@@ -390,6 +405,8 @@ final class AppModel {
             }
             if !settings.seenNotes.contains(note) { settings.seenNotes.insert(note) }
             maybeStartChartFromPlaying(at: m.host)
+            chartPlayer?.recordHit(host: m.host - settings.inputLatencyMs / 1000, note: note, velocity: velocity,
+                                   piece: settings.kit.piece(for: note))
             let t = m.host - settings.inputLatencyMs / 1000
             var h = LiveHit(host: t, note: note, velocity: velocity, piece: settings.kit.piece(for: note))
             if isClicking, let d = deviation(at: t) {
@@ -499,6 +516,37 @@ final class AppModel {
     }
 
     func refreshTakes() { takes = TakeStore.list() }
+
+    /// A take recorded in the song player: save it, file it under the song (its bars are compared with the chart).
+    private func saveSongTake(_ take: Take) {
+        let folder = TakeStore.newFolder(at: take.createdAt)
+        guard !take.hits.isEmpty, (try? folder.save(take)) != nil else { return }
+        lastSong = try? SongLibrary.ingest(take, name: folder.url.lastPathComponent)
+        lastSongTake = folder
+        refreshTakes()
+        refreshSongs()
+    }
+
+    /// the last take recorded in the song player (the song page shows what became of it)
+    var lastSongTake: TakeFolder?
+
+    /// Export "my version": the song's music (without its drums, if split) with the take's drums, as an m4a in the
+    /// take folder; shown in Finder.
+    func exportVersion(_ folder: TakeFolder, tightened: Bool) {
+        guard let take = try? folder.load(), let ref = take.song, let sf = songFolder(id: ref.id), let song = try? sf.song() else { return }
+        let hits = tightened ? TakeCorrection.tightened(take, song: song, chart: sf.currentChart(), amount: 0.5) : TakeCorrection.songHits(take)
+        let drums = folder.url.appending(path: tightened ? "my-drums-tight.caf" : "my-drums.caf")
+        if !FileManager.default.fileExists(atPath: drums.path) {
+            guard ChartRenderer.render(hits.map { ($0.t, $0.piece, $0.velocity) }, duration: song.duration, to: drums) != nil else { return }
+        }
+        let music = sf.hasStems ? sf.musicStemFile : sf.recordingFile
+        let out = folder.url.appending(path: tightened ? "my-version-tightened.m4a" : "my-version.m4a")
+        Task.detached {
+            if VersionMixer.mix([music, drums], to: out) {
+                await MainActor.run { NSWorkspace.shared.activateFileViewerSelecting([out]) }
+            }
+        }
+    }
 
     func load(_ folder: TakeFolder) -> (Take, TakeAnalysis?)? {
         if let c = takeCache[folder.url] { return c }

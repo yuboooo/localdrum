@@ -5,7 +5,7 @@
 #   scripts/build.sh --open       build and open
 set -e
 cd "$(dirname "$0")/.."
-VERSION=0.3.0
+VERSION=0.4.0
 swift build -c release
 APP=build/localdrum.app
 mkdir -p build && touch build/.metadata_never_index      # keep the build copy out of Spotlight / Launchpad

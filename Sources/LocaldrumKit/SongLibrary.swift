@@ -118,7 +118,8 @@ public enum SongLibrary {
         }
         guard let grid = song.grid else { return nil }
         let next = (folder.versions().last ?? 0) + 1
-        let notes = Quantizer.notes(from: take.hits, song: ref, grid: grid)
+        let notes = TakeCorrection.notes(take, song: song, chart: folder.currentChart())?.notes
+            ?? Quantizer.notes(from: take.hits, song: ref, grid: grid)
         let chart = Chart(version: next, parent: song.currentVersion, message: "From your take \(name)", notes: notes)
         try FileManager.default.createDirectory(at: folder.chartsDir, withIntermediateDirectories: true)
         try encoder.encode(chart).write(to: folder.chartFile(next), options: .atomic)

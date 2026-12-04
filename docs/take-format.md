@@ -36,6 +36,10 @@ All times are **seconds since the take started**, on one clock (the Mac's host c
 }
 ```
 A new segment starts when the song jumps (seek) or pauses. `offset` already includes the user's *song delay*.
+`rate` (optional, default 1): song seconds per take second — below 1 for takes recorded with the song slowed down
+(song time = take time · rate + offset). Takes recorded in the song player have their hits already shifted by the
+Mac's output latency (the song is heard that much late). In their folder: `my-drums.caf` / `my-drums-tight.caf`
+(the take rendered, a cache) and `my-version.m4a` / `my-version-tightened.m4a` (exports).
 `video.start` is the take time of the video's first frame: **video time = take time − video.start**.
 
 Pieces: `kick snare snareRim hihatClosed hihatOpen hihatPedal tom1 tom2 tom3 tom4 crash crash2 ride rideBell

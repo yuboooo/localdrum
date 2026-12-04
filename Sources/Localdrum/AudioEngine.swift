@@ -49,6 +49,8 @@ final class AudioEngine: @unchecked Sendable {
     /// the song split in two: its music without drums, and its drums
     private let musicPlayer = AVAudioPlayerNode()
     private let songDrumsPlayer = AVAudioPlayerNode()
+    /// your own take, rendered
+    private let minePlayer = AVAudioPlayerNode()
     private let songMix = AVAudioMixerNode()
     private let timePitch = AVAudioUnitTimePitch()
     private var songFormat: AVAudioFormat?
@@ -117,6 +119,7 @@ final class AudioEngine: @unchecked Sendable {
         engine.attach(drumPlayer)
         engine.attach(musicPlayer)
         engine.attach(songDrumsPlayer)
+        engine.attach(minePlayer)
         engine.attach(songMix)
         engine.attach(timePitch)
         engine.connect(songMix, to: timePitch, format: nil)
@@ -200,16 +203,18 @@ final class AudioEngine: @unchecked Sendable {
         var songDrums: URL?
         /// the chart rendered to audio
         var chart: URL?
+        /// your take rendered to audio
+        var mine: URL?
     }
 
     /// Play the tracks from `from` seconds at `rate` (0.5…1), all starting at host time `atHost` on the same timeline —
     /// together to the sample, whatever the output device. With `loop`, play on to its end, then repeat it seamlessly.
     func play(_ tracks: Tracks, from: Double, loop: ClosedRange<Double>? = nil, rate: Double, atHost: Double) -> Bool {
-        let nodes = [songPlayer, musicPlayer, songDrumsPlayer, drumPlayer]
+        let nodes = [songPlayer, musicPlayer, songDrumsPlayer, drumPlayer, minePlayer]
         stopSong()
         timePitch.rate = Float(rate)
         var started: [AVAudioPlayerNode] = []
-        for (node, u) in zip(nodes, [tracks.song, tracks.music, tracks.songDrums, tracks.chart]) {
+        for (node, u) in zip(nodes, [tracks.song, tracks.music, tracks.songDrums, tracks.chart, tracks.mine]) {
             guard let u else { continue }
             guard let file = try? AVAudioFile(forReading: u) else { NSLog("localdrum: can't open \(u.lastPathComponent)"); continue }
             let fmt = file.processingFormat
@@ -245,11 +250,12 @@ final class AudioEngine: @unchecked Sendable {
 
     /// Volumes: the song's music (without drums), the song's drums, the chart's drums. An unsplit song plays at the
     /// louder of its two parts.
-    func setMix(music: Float, songDrums: Float, chart: Float) {
+    func setMix(music: Float, songDrums: Float, chart: Float, mine: Float = 1) {
         musicPlayer.volume = music
         songDrumsPlayer.volume = songDrums
         songPlayer.volume = max(music, songDrums)
         drumPlayer.volume = chart
+        minePlayer.volume = mine
     }
 
     /// Total output latency of the default output device (s): device + safety offset + stream + buffer — what the
