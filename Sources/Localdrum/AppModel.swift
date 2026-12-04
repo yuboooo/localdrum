@@ -135,6 +135,8 @@ final class AppModel {
 
     @ObservationIgnored private var lastFreeEstimate = 0.0
     @ObservationIgnored private var ticker: Timer?
+    /// bumps when the drum plugin loads or its settings change (views showing the drum sound redraw)
+    var drumSoundChanges = 0
 
     var kitConnected: Bool { !midiSources.isEmpty }
     var deviceName: String? { midiSources.first }
@@ -167,6 +169,11 @@ final class AppModel {
         player.start { [weak self] t in Task { @MainActor in self?.trackChanged(t) } }
         if settings.recordVideo { Task { await enableCamera() } }
         chartPlayer = ChartPlayer(model: self)
+        PluginDrums.shared.onChange = { [weak self] in self?.drumSoundChanges += 1 }
+        Task { await PluginDrums.shared.load(settings.drumPlugin) }
+        NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated { PluginDrums.shared.saveState() }   // a Task would never run: the app is quitting
+        }
         chartPlayer.onTake = { [weak self] take in self?.saveSongTake(take) }
         runSelfTestIfAsked()
         // LOCALDRUM_SHOW=kit | latest | song | exercise — open a page at launch (for checking the UI without clicking)
@@ -537,6 +544,12 @@ final class AppModel {
 
     /// the last take recorded in the song player (the song page shows what became of it)
     var lastSongTake: TakeFolder?
+
+    /// Choose the drum plugin (nil: the Mac's basic drums); renders made with another sound aren't reused.
+    func setDrumPlugin(_ r: PluginRef?) {
+        settings.drumPlugin = r
+        Task { await PluginDrums.shared.load(r) }
+    }
 
     /// Export "my version": the song's music (without its drums, if split) with the take's drums, as an m4a in the
     /// take folder; shown in Finder.

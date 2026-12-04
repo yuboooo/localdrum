@@ -1,3 +1,4 @@
+import AVFoundation
 import LocaldrumKit
 import SwiftUI
 
@@ -54,7 +55,7 @@ struct SettingsView: View {
             Section("Sound") {
                 Slider(value: $model.settings.clickVolume, in: 0...1) { Text("Click volume") }
                 Toggle("Accent the first beat", isOn: $model.settings.accentFirstBeat)
-                DrumKitSetupRow()
+                DrumSoundRow()
                 Toggle("Play kit sounds on this Mac", isOn: $model.settings.playKitSounds)
                 Text("Most players listen to the drum module itself. Turn this on to hear the kit through the Mac instead.")
                     .font(.callout).foregroundStyle(.secondary)
@@ -168,52 +169,36 @@ struct ChartMakerSetupRow: View {
     }
 }
 
-/// The sampled drum kit used to render charts and your versions.
-struct DrumKitSetupRow: View {
-    @State private var running = false
-    @State private var lastLine = ""
-    @State private var installed = KitSampler.installedKit != nil
+/// The drum sound for charts and your versions: an instrument plugin (Audio Unit) you installed, or the Mac's basic kit.
+struct DrumSoundRow: View {
+    @Environment(AppModel.self) private var model
+    @State private var plugins = PluginDrums.installed()
 
     var body: some View {
+        let d = PluginDrums.shared
+        let _ = model.drumSoundChanges                 // redraw when the plugin loads or its settings change
         LabeledContent {
-            if installed {
-                Label(KitSampler.kitName, systemImage: "checkmark.circle.fill").foregroundStyle(.green)
-            } else if running {
-                ProgressView().controlSize(.small)
-            } else {
-                Button("Download…") { install() }
+            HStack {
+                Picker("Drum sound", selection: Binding(get: { model.settings.drumPlugin }, set: { model.setDrumPlugin($0) })) {
+                    Text("Mac basic drums").tag(PluginRef?.none)
+                    ForEach(plugins, id: \.self) { c in Text(c.name).tag(Optional(PluginDrums.ref(c))) }
+                }
+                .labelsHidden()
+                .fixedSize()
+                if d.status == .ready { Button("Open…") { d.openWindow() }.help("The plugin's own window: choose its kit and mix") }
             }
         } label: {
             Text("Drum sound")
-            Text(installed ? "Charts and your versions are played with a multi-sampled acoustic kit (Virtuosity Drums, public domain)."
-                 : running ? (lastLine.isEmpty ? "Downloading about 1.2 GB…" : lastLine)
-                 : "A real, multi-sampled acoustic kit for charts and your versions (Virtuosity Drums, public domain, about 1.2 GB). Without it: the Mac's basic drum sounds.")
-            if installed && KitSampler.shared == nil { Text("Restart localdrum to use it.").foregroundStyle(.orange) }
-        }
-    }
-
-    private func install() {
-        guard let script = Bundle.main.resourceURL?.appending(path: "kits/install-drumkit.sh") else { return }
-        running = true
-        let p = Process()
-        p.executableURL = URL(filePath: "/bin/zsh")
-        p.arguments = [script.path]
-        let pipe = Pipe()
-        p.standardOutput = pipe
-        p.standardError = pipe
-        pipe.fileHandleForReading.readabilityHandler = { h in
-            let s = String(data: h.availableData, encoding: .utf8) ?? ""
-            if let line = s.split(whereSeparator: { $0 == "\n" || $0 == "\r" }).last.map(String.init), !line.isEmpty {
-                Task { @MainActor in lastLine = String(line.prefix(80)) }
+            switch d.status {
+            case .off:
+                Text(plugins.isEmpty
+                     ? "Charts and your versions play with the Mac's basic drums. For a produced kit like GarageBand's, install a drum instrument plugin (Audio Unit), then pick it here."
+                     : "Charts and your versions play with the Mac's basic drums. Pick a drum plugin for a produced kit.")
+            case .loading: Text("Loading \(d.ref?.name ?? "the plugin")… (big kits take a while)")
+            case .ready: Text("Charts and your versions play through \(d.ref?.name ?? "the plugin"). Changes in its window apply to the next playback.")
+            case let .failed(why): Text("\(d.ref?.name ?? "The plugin") didn't load: \(why).").foregroundStyle(.orange)
             }
         }
-        p.terminationHandler = { _ in
-            Task { @MainActor in
-                running = false
-                installed = KitSampler.installedKit != nil
-                if !installed { lastLine = "Download failed — try again, or run scripts/install-drumkit.sh." }
-            }
-        }
-        try? p.run()
+        .onAppear { plugins = PluginDrums.installed() }
     }
 }

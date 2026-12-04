@@ -7,14 +7,14 @@
   `Quantizer`, `ChartCompare`/`NoteMatch`, `Proposals`, `Coach` trouble spots, `Exercise`), `SongLibrary.swift`
   (song folders: ingest a take, accept / reject / revert), `AudioChart.swift` (hits heard in the song, coverage,
   `ChartCleanup`, draft → v1), `SeamAligner.swift` (sample-accurate seams in recordings), `TakeCorrection.swift`
-  (a take as meant: latency + lean removed, matched to the chart, snapped, cleaned; tightened versions),
-  `SFZ.swift` (SFZ kit reader), with `KitSampler` (app) rendering hits with it. No UI, no audio: everything here is unit-tested.
+  (a take as meant: latency + lean removed, matched to the chart, snapped, cleaned; tightened versions).
+  No UI, no audio: everything here is unit-tested.
 - `Sources/localdrum-cli/` — the `localdrum` command (`list`, `analyze`, `export`, `path`).
 - `Sources/Localdrum/` — the Mac app (target `LocaldrumApp`; SwiftUI, macOS 26): `AppModel` (state, recording,
   calibration, exercises), `AudioEngine` (metronome + kit sounds), `MIDIInput` (SwiftMIDI), `Camera` (capture →
   AVAssetWriter), `NowPlaying` (Spotify's scripting interface: track + position only), `AppAudioTap` (Core Audio
   process tap of the music app), `ChartMaker` (pieces of the song → chart maker process → `SongLibrary.addAudio`),
-  `ChartPlayer` (chart playback; with the recording the drums are pre-rendered by `ChartRenderer` and played on the
+  `PluginDrums` (the user's drum instrument plugin, rendered offline), `ChartPlayer` (chart playback; with the recording the drums are pre-rendered by `ChartRenderer` and played on the
   same audio timeline — never schedule them with timers against a recording), MIDI out to the kit,
   `Transport` (song player UI: waveform scrubber, loop, speed, mix), `NotationView` (WKWebView + `Resources/notation/notation.html`, VexFlow), views (`PracticeView`,
   `TakeView`, `SongView`, `KitView`, `SettingsView`).
@@ -59,6 +59,8 @@
 - **Generic only.** Nothing from anyone's own kit, takes, songs, videos, names or paths — in code, tests, docs,
   examples or commits. No device brands in code: kit presets other than General MIDI are user files
   (`~/.config/localdrum/kits/*.json`).
+- **Drum sound comes from the user's plugin.** Don't bundle or download sample libraries; host the Audio Unit the
+  user chose (`PluginDrums`), the Mac's GM kit as the fallback.
 - **License: GPL-3.0-only.** Code you copy must be GPLv3-compatible, with its notice added to
   THIRD_PARTY_NOTICES.md. Non-commercial or unlicensed code (e.g. ADTOF models, repos without a licence) may be
   read for ideas only.
