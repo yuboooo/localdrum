@@ -6,7 +6,8 @@
   `Settings`; songs (`Song.swift`: `SongRef` take→song time, `Song` grid), charts (`Chart.swift`: versions,
   `Quantizer`, `ChartCompare`/`NoteMatch`, `Proposals`, `Coach` trouble spots, `Exercise`), `SongLibrary.swift`
   (song folders: ingest a take, accept / reject / revert), `AudioChart.swift` (hits heard in the song, coverage,
-  `ChartCleanup`, draft → v1), `SeamAligner.swift` (sample-accurate seams in recordings). No UI, no audio: everything here is unit-tested.
+  `ChartCleanup`, draft → v1), `SeamAligner.swift` (sample-accurate seams in recordings), `TakeCorrection.swift`
+  (a take as meant: latency + lean removed, matched to the chart, snapped, cleaned; tightened versions). No UI, no audio: everything here is unit-tested.
 - `Sources/localdrum-cli/` — the `localdrum` command (`list`, `analyze`, `export`, `path`).
 - `Sources/Localdrum/` — the Mac app (target `LocaldrumApp`; SwiftUI, macOS 26): `AppModel` (state, recording,
   calibration, exercises), `AudioEngine` (metronome + kit sounds), `MIDIInput` (SwiftMIDI), `Camera` (capture →
@@ -68,5 +69,8 @@ scripts/build.sh                                   # if Sources/Localdrum change
 T=$(mktemp -d); swift scripts/fake-kit.swift 120 10 & LOCALDRUM_TAKES=$T LOCALDRUM_SELFTEST=10 .build/debug/LocaldrumApp
 #   → "SELFTEST … 100% in time · centred · ±0 ms · 120 BPM" (free play; set "mode" in a LOCALDRUM_HOME settings.json)
 ```
+`LOCALDRUM_AUTOPLAY=<s>` (+ `LOCALDRUM_AUTORECORD=1`) plays (and records) muted for 8 s on the page given by
+`LOCALDRUM_SHOW=song:<folder>`; an auto-recorded take is never saved. Never let a test write into the user's
+library.
 For UI changes, look at it: `LOCALDRUM_SHOW=kit|latest|song|exercise` opens a page at launch;
 `LOCALDRUM_FIXTURE_DIR=<dir> swift test --filter writeDemoLibraryIfAsked` writes a demo song library to open.

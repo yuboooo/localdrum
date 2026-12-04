@@ -57,6 +57,13 @@ played.
     note at its moment), so the cursor — a soft band of light — moves at an even speed along the line and passes
     exactly over the notes, which light up as they sound (animated at the display's frame rate). While playing, the
     line being played stays in view; when paused, scroll anywhere.
+  - **Your take, your version** — press ● in the player to record yourself along with the song (from the playhead;
+    the song switches to *without drums* if it has been split). The take is filed under the song and corrected
+    before it is compared with the chart: the Mac's output delay taken off, your overall lean removed, hits within
+    60 ms of a chart note on the same drum matched to it, the rest snapped to sixteenths or triplets, double
+    triggers merged, two hands and two feet — the song page tells you what was corrected. *Listen* plays your
+    version (the song's music + your drums, as played), *Tightened* nudges your drums halfway to the beat (feel
+    kept, lean gone), *Export* saves either as an .m4a in the take's folder.
   - **Your chart, in versions** — record takes along with the song. Bars you play differently from the chart are
     offered as *changes to review*: accept or reject each bar. Accepting writes a new version; nothing changes
     behind your back, old versions stay, any version can be brought back. Unsteady bars and rejected changes are

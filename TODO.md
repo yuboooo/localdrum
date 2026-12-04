@@ -9,6 +9,8 @@
 - `localdrum` CLI (list / analyze / export); localcut hand-off files
 - Songs: what Spotify plays; takes on song time; chart versions from your takes with per-bar accept / reject,
   revert; trouble spots; looped exercises (speed, hands / feet), scored per pass
+- Takes recorded in the song player, corrected (latency, lean, chart snap, cleanup); listen to / export your version
+  (as played or tightened)
 - Drum notation (VexFlow) and chart playback through the kit (MIDI out) or the Mac, alone or with the song
 - Charts from a recording of the whole song (process tap → recording.m4a → Demucs + ADTOF → clean-up), resumable
   recording, notification; from an audio file; or from your own take
@@ -24,7 +26,8 @@
 - [ ] Fix the downbeat / tempo of a song by hand; songs with tempo changes
 - [ ] Edit a chart note by note (in the notation)
 - [ ] Export MusicXML / PDF
-- [ ] Count-in before playing; record a take against the recording (and score it against the chart)
+- [ ] Count-in before recording; camera with song-player takes; your kit's own sounds for your version
+- [ ] A chart branch "my version" built from your takes (separate from the song's chart)
 - [ ] Re-chart a song from its recording (when the chart maker improves)
 - [ ] Songs from other sources: audio files, ShazamKit for any app
 - [ ] Advice in words after a take (on-device Apple Intelligence), from the per-bar comparison

@@ -178,7 +178,9 @@ public enum Proposals {
                                 maxSpreadMs: Double = 35) -> (proposals: [BarProposal], skipped: [Int: Skip]) {
         guard let ref = take.song, let grid = song.grid else { return ([], [:]) }
         let bpb = song.beatsPerBar
-        let notes = Quantizer.notes(from: take.hits, song: ref, grid: grid)
+        // the take as meant: latency and lean removed, matched to the chart, snapped, cleaned (TakeCorrection)
+        let notes = TakeCorrection.notes(take, song: song, chart: chart)?.notes ?? Quantizer.notes(from: take.hits, song: ref, grid: grid)
+        let lean = TakeCorrection.lean(TakeCorrection.clean(TakeCorrection.songHits(take)).kept, grid: grid)
         var out: [BarProposal] = []
         var skipped: [Int: Skip] = [:]
         for bar in ChartCompare.coveredBars(ref, grid: grid, beatsPerBar: bpb) {
@@ -191,7 +193,7 @@ public enum Proposals {
             }
             // steadiness: how far the raw hits were from where they were quantised to
             let raw = take.hits.compactMap { h -> Double? in
-                guard let st = ref.songTime(h.t) else { return nil }
+                guard let st = ref.songTime(h.t).map({ $0 - lean }) else { return nil }
                 let p = grid.position(at: st)
                 guard p >= lo - 0.1 && p < hi - 0.1 else { return nil }
                 return abs(grid.time(atPosition: Quantizer.quantize(p)) - st) * 1000

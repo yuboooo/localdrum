@@ -28,10 +28,41 @@ struct Transport: View {
                 .buttonStyle(.borderedProminent)
                 .keyboardShortcut(.space, modifiers: [])
                 .help(p.isPlaying ? "Pause (Space)" : "Play (Space)")
+                Button { p.isRecording ? p.stopRecording() : p.record() } label: {
+                    Image(systemName: p.isRecording ? "stop.fill" : "record.circle")
+                        .font(.title2)
+                        .foregroundStyle(.red)
+                        .symbolEffect(.pulse, isActive: p.isRecording)
+                        .frame(width: 30, height: 28)
+                }
+                .buttonStyle(.bordered)
+                .disabled(!model.kitConnected)
+                .help(model.kitConnected ? (p.isRecording ? "Stop recording your take" : "Record your take along with the song, from here")
+                                         : "Connect your kit to record")
                 TimelineView(.periodic(from: .now, by: 0.1)) { _ in
-                    PositionLabel(song: song, t: p.position)
+                    if let since = p.recordingSince {
+                        HStack(spacing: 6) {
+                            Circle().fill(.red).frame(width: 8, height: 8)
+                            Text("Recording your take · \(PositionLabel.clock(HostClock.now() - since))").monospacedDigit()
+                        }
+                        .font(.headline)
+                    } else {
+                        PositionLabel(song: song, t: p.position)
+                    }
                 }
                 Spacer()
+                if let m = p.mine {
+                    HStack(spacing: 4) {
+                        Image(systemName: "person.wave.2")
+                        Text("Your take \(m.name)").lineLimit(1)
+                        Button { p.stopListening() } label: { Image(systemName: "xmark.circle.fill") }
+                            .buttonStyle(.borderless)
+                            .help("Back to the chart")
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 4)
+                    .background(Color.orange.opacity(0.15), in: Capsule())
+                }
                 if let l = p.loop, let g = song.grid {
                     let a = Int(floor(g.position(at: l.lowerBound) / Double(song.beatsPerBar))) + 1
                     let b = Int(ceil(g.position(at: l.upperBound) / Double(song.beatsPerBar)))
@@ -246,9 +277,9 @@ struct MixPopover: View {
         VStack(alignment: .leading, spacing: 12) {
             Text("What you hear").font(.headline)
             Picker("", selection: Binding(get: { p.preset }, set: { if let v = $0 { p.apply(v) } })) {
-                ForEach(ChartPlayer.MixPreset.allCases) { m in
+                ForEach(ChartPlayer.MixPreset.allCases.filter { $0 != .mine || p.mine != nil }) { m in
                     Text(m.name).tag(Optional(m))
-                        .disabled(!split && (m == .drumless || m == .songDrums))
+                        .disabled(!split && (m == .drumless || m == .songDrums || m == .mine))
                 }
                 if p.preset == nil { Text("Your own mix").tag(Optional<ChartPlayer.MixPreset>.none) }
             }
@@ -258,6 +289,7 @@ struct MixPopover: View {
             slider(split ? "Music without drums" : "The song", "music.note", $p.musicVolume)
             if split { slider("The song's drums", "waveform", $p.songDrumsVolume) }
             slider("The chart's drums", "music.note.list", $p.chartVolume)
+            if p.mine != nil { slider("Your take", "person.wave.2", $p.mineVolume) }
             if !split {
                 Text(model.chartMaker.separating != nil ? "Separating the song into music and drums…"
                      : "The song hasn't been split into music and drums yet.")
