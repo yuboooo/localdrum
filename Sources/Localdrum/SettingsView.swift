@@ -54,6 +54,7 @@ struct SettingsView: View {
             Section("Sound") {
                 Slider(value: $model.settings.clickVolume, in: 0...1) { Text("Click volume") }
                 Toggle("Accent the first beat", isOn: $model.settings.accentFirstBeat)
+                DrumKitSetupRow()
                 Toggle("Play kit sounds on this Mac", isOn: $model.settings.playKitSounds)
                 Text("Most players listen to the drum module itself. Turn this on to hear the kit through the Mac instead.")
                     .font(.callout).foregroundStyle(.secondary)
@@ -161,6 +162,56 @@ struct ChartMakerSetupRow: View {
                 running = false
                 installed = ChartMaker.isInstalled
                 if !installed { lastLine = "Setup failed — see the README (needs uv)." }
+            }
+        }
+        try? p.run()
+    }
+}
+
+/// The sampled drum kit used to render charts and your versions.
+struct DrumKitSetupRow: View {
+    @State private var running = false
+    @State private var lastLine = ""
+    @State private var installed = KitSampler.installedKit != nil
+
+    var body: some View {
+        LabeledContent {
+            if installed {
+                Label(KitSampler.kitName, systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+            } else if running {
+                ProgressView().controlSize(.small)
+            } else {
+                Button("Download…") { install() }
+            }
+        } label: {
+            Text("Drum sound")
+            Text(installed ? "Charts and your versions are played with a multi-sampled acoustic kit (Virtuosity Drums, public domain)."
+                 : running ? (lastLine.isEmpty ? "Downloading about 1.2 GB…" : lastLine)
+                 : "A real, multi-sampled acoustic kit for charts and your versions (Virtuosity Drums, public domain, about 1.2 GB). Without it: the Mac's basic drum sounds.")
+            if installed && KitSampler.shared == nil { Text("Restart localdrum to use it.").foregroundStyle(.orange) }
+        }
+    }
+
+    private func install() {
+        guard let script = Bundle.main.resourceURL?.appending(path: "kits/install-drumkit.sh") else { return }
+        running = true
+        let p = Process()
+        p.executableURL = URL(filePath: "/bin/zsh")
+        p.arguments = [script.path]
+        let pipe = Pipe()
+        p.standardOutput = pipe
+        p.standardError = pipe
+        pipe.fileHandleForReading.readabilityHandler = { h in
+            let s = String(data: h.availableData, encoding: .utf8) ?? ""
+            if let line = s.split(whereSeparator: { $0 == "\n" || $0 == "\r" }).last.map(String.init), !line.isEmpty {
+                Task { @MainActor in lastLine = String(line.prefix(80)) }
+            }
+        }
+        p.terminationHandler = { _ in
+            Task { @MainActor in
+                running = false
+                installed = KitSampler.installedKit != nil
+                if !installed { lastLine = "Download failed — try again, or run scripts/install-drumkit.sh." }
             }
         }
         try? p.run()

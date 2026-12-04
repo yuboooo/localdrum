@@ -7,7 +7,8 @@
   `Quantizer`, `ChartCompare`/`NoteMatch`, `Proposals`, `Coach` trouble spots, `Exercise`), `SongLibrary.swift`
   (song folders: ingest a take, accept / reject / revert), `AudioChart.swift` (hits heard in the song, coverage,
   `ChartCleanup`, draft → v1), `SeamAligner.swift` (sample-accurate seams in recordings), `TakeCorrection.swift`
-  (a take as meant: latency + lean removed, matched to the chart, snapped, cleaned; tightened versions). No UI, no audio: everything here is unit-tested.
+  (a take as meant: latency + lean removed, matched to the chart, snapped, cleaned; tightened versions),
+  `SFZ.swift` (SFZ kit reader), with `KitSampler` (app) rendering hits with it. No UI, no audio: everything here is unit-tested.
 - `Sources/localdrum-cli/` — the `localdrum` command (`list`, `analyze`, `export`, `path`).
 - `Sources/Localdrum/` — the Mac app (target `LocaldrumApp`; SwiftUI, macOS 26): `AppModel` (state, recording,
   calibration, exercises), `AudioEngine` (metronome + kit sounds), `MIDIInput` (SwiftMIDI), `Camera` (capture →
