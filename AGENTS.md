@@ -75,5 +75,7 @@ T=$(mktemp -d); swift scripts/fake-kit.swift 120 10 & LOCALDRUM_TAKES=$T LOCALDR
 `LOCALDRUM_AUTOPLAY=<s>` (+ `LOCALDRUM_AUTORECORD=1`) plays (and records) muted for 8 s on the page given by
 `LOCALDRUM_SHOW=song:<folder>`; an auto-recorded take is never saved. Never let a test write into the user's
 library.
+`LOCALDRUM_SELFTEST_PLUGIN=<name>` (with a temporary `LOCALDRUM_HOME`) loads that drum plugin, reports what it
+looks like, renders every drum once to `/tmp/ld-plugin.caf` and quits (`…_WINDOW=1` also opens its window).
 For UI changes, look at it: `LOCALDRUM_SHOW=kit|latest|song|exercise` opens a page at launch;
 `LOCALDRUM_FIXTURE_DIR=<dir> swift test --filter writeDemoLibraryIfAsked` writes a demo song library to open.
