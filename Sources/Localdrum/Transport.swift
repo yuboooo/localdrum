@@ -285,7 +285,7 @@ struct TrackStrip: View {
                         ForEach(takes, id: \.0) { f, t in
                             Button(Format.date(t.createdAt)) { p.useTake(f, take: t, tightened: false) }
                         }
-                    } label: { Image(systemName: "chevron.down") }
+                    } label: { EmptyView() }
                         .menuStyle(.borderlessButton)
                         .fixedSize()
                         .disabled(takes.isEmpty)
