@@ -185,7 +185,9 @@ struct DrumSoundRow: View {
                 }
                 .labelsHidden()
                 .fixedSize()
-                if d.status == .ready { Button("Open…") { d.openWindow() }.help("The plugin's own window: choose its kit and mix") }
+                if d.status == .ready || d.status == .silent {
+                    Button("Open…") { d.openWindow() }.help("The plugin's own window: choose its kit and mix")
+                }
             }
         } label: {
             Text("Drum sound")
@@ -194,6 +196,9 @@ struct DrumSoundRow: View {
                 Text(plugins.isEmpty
                      ? "Charts and your versions play with the Mac's basic drums. For a produced kit like GarageBand's, install a drum instrument plugin (Audio Unit), then pick it here."
                      : "Charts and your versions play with the Mac's basic drums. Pick a drum plugin for a produced kit.")
+            case .silent:
+                Text("\(d.ref?.name ?? "The plugin") is loaded but has no kit yet: click Open…, choose a kit in its window, then close it.")
+                    .foregroundStyle(.orange)
             case .loading: Text("Loading \(d.ref?.name ?? "the plugin")… (big kits take a while)")
             case .ready: Text("Charts and your versions play through \(d.ref?.name ?? "the plugin"). Changes in its window apply to the next playback.")
             case let .failed(why): Text("\(d.ref?.name ?? "The plugin") didn't load: \(why).").foregroundStyle(.orange)

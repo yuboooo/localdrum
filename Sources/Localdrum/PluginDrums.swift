@@ -11,7 +11,8 @@ import LocaldrumKit
 @MainActor final class PluginDrums {
     static let shared = PluginDrums()
 
-    enum Status: Equatable { case off, loading, ready, failed(String) }
+    /// silent: loaded, but no sound yet — sampled kits often open with no kit chosen (choose one in its window)
+    enum Status: Equatable { case off, loading, silent, ready, failed(String) }
     private(set) var status: Status = .off
     private(set) var ref: PluginRef?
     private var unit: AVAudioUnitMIDIInstrument?
@@ -22,6 +23,8 @@ import LocaldrumKit
     private var window: NSWindow?
 
     let rate = 44_100.0
+    /// MIDI channel for the drums (0-based): 9 is General MIDI's drum channel
+    var channel: UInt8 = 9
 
     /// Instrument plugins on this Mac (not Apple's basic synths).
     static func installed() -> [AVAudioUnitComponent] {
@@ -66,21 +69,44 @@ import LocaldrumKit
             guard let fmt = AVAudioFormat(standardFormatWithSampleRate: rate, channels: 2) else { return }
             e.connect(inst, to: e.mainMixerNode, format: fmt)
             try e.enableManualRenderingMode(.offline, format: fmt, maximumFrameCount: 512)
-            inst.auAudioUnit.isRenderingOffline = true
+            inst.auAudioUnit.isRenderingOffline = true          // lets disk-streaming samplers wait for their samples
             unit = inst
             engine = e
             updateTag()
-            // wait until a test hit sounds (up to a minute: big kits load gigabytes)
-            for _ in 0..<120 {
-                guard ref == r else { return }
-                if probe() { status = .ready; onChange?(); return }
-                try? await Task.sleep(for: .milliseconds(500))
-            }
-            status = .failed("it made no sound")
+            await waitForSound(r)
         } catch {
             status = .failed(error.localizedDescription)
         }
         onChange?()
+    }
+
+    /// What the plugin looks like to us (self-test report).
+    func diagnose() -> String {
+        guard let u = unit, let e = engine else { return "no unit" }
+        let au = u.auAudioUnit
+        var r = "midiBlock \(au.scheduleMIDIEventBlock != nil) offline \(au.isRenderingOffline) outBusses \(au.outputBusses.count) "
+        r += "fmt \(au.outputBusses.count > 0 ? au.outputBusses[0].format.description : "-")\n"
+        r += "state keys: \((au.fullState ?? [:]).keys.sorted().joined(separator: ","))\n"
+        r += "factory presets: \((au.factoryPresets ?? []).map(\.name).prefix(10))\n"
+        for ch: UInt8 in [9, 0] {
+            channel = ch
+            let peak = render([(0.3, 36, 120), (0.6, 38, 120), (0.9, 42, 120)], frames: Int(3 * rate), engine: e, unit: u, into: nil)
+            r += "ch\(ch + 1) peak \(peak)\n"
+        }
+        channel = 9
+        return r
+    }
+
+    /// Ready once a test hit sounds (up to 30 s: kits load their samples after opening); else silent.
+    private func waitForSound(_ r: PluginRef) async {
+        status = .loading
+        onChange?()
+        for _ in 0..<60 {
+            guard ref == r else { return }
+            if probe() { status = .ready; onChange?(); return }
+            try? await Task.sleep(for: .milliseconds(500))
+        }
+        status = .silent
     }
 
     /// One kick and snare through the plugin into a scratch buffer: does it sound yet?
@@ -136,8 +162,8 @@ import LocaldrumKit
         var msgs: [(frame: Int, bytes: [UInt8])] = []
         for (t, n, v) in notes {
             let f = Int(t * rate)
-            msgs.append((f, [0x99, UInt8(n), UInt8(max(1, min(127, v)))]))
-            msgs.append((f + Int(0.1 * rate), [0x89, UInt8(n), 0]))
+            msgs.append((f, [0x90 | channel, UInt8(n), UInt8(max(1, min(127, v)))]))
+            msgs.append((f + Int(0.1 * rate), [0x80 | channel, UInt8(n), 0]))
         }
         msgs.sort { $0.frame < $1.frame }
         u.auAudioUnit.reset()
@@ -214,6 +240,7 @@ import LocaldrumKit
                         self.saveState()
                         self.updateTag()
                         self.window = nil
+                        if let r = self.ref { await self.waitForSound(r) }      // a kit may have been chosen just now
                         self.onChange?()
                     }
                 }

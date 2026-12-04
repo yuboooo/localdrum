@@ -221,6 +221,34 @@ final class AppModel {
     /// stdout and quit — for checking the whole path (MIDI → clock → take → analysis) without clicking.
     /// Combine with `LOCALDRUM_TAKES=<tmp dir>` so test takes don't land among real ones.
     private func runSelfTestIfAsked() {
+        // LOCALDRUM_SELFTEST_PLUGIN=<name>: load that drum plugin (not saved in settings), hit every drum once a
+        // second, write /tmp/ld-plugin.caf and a report to /tmp/ld-plugin.txt, quit
+        if let name = ProcessInfo.processInfo.environment["LOCALDRUM_SELFTEST_PLUGIN"] {
+            Task { @MainActor in
+                var report = ""
+                if let c = PluginDrums.installed().first(where: { $0.name.localizedCaseInsensitiveContains(name) }) {
+                    let t0 = Date()
+                    await PluginDrums.shared.load(PluginDrums.ref(c))
+                    report += "\(c.name): \(PluginDrums.shared.status) after \(String(format: "%.1f", Date().timeIntervalSince(t0))) s\n"
+                    if ProcessInfo.processInfo.environment["LOCALDRUM_SELFTEST_PLUGIN_WINDOW"] != nil {      // and show its window
+                        PluginDrums.shared.openWindow()
+                        try? await Task.sleep(for: .seconds(6))
+                    }
+                    report += PluginDrums.shared.diagnose()
+                    let pieces = DrumPiece.allCases.filter { $0 != .other }
+                    report += "order: " + pieces.map { "\($0)=\(PluginDrums.note(for: $0))" }.joined(separator: " ") + "\n"
+                    let hits = pieces.enumerated().map { (Double($0.offset) + 0.5, $0.element, 110) }
+                    let t1 = Date()
+                    let out = PluginDrums.shared.render(hits, duration: Double(pieces.count) + 1, to: URL(filePath: "/tmp/ld-plugin.caf"))
+                    report += "render: \(out?.path ?? "failed") in \(String(format: "%.2f", Date().timeIntervalSince(t1))) s\n"
+                } else {
+                    report += "no plugin matching \(name): \(PluginDrums.installed().map(\.name))\n"
+                }
+                try? report.write(toFile: "/tmp/ld-plugin.txt", atomically: true, encoding: .utf8)
+                NSApp.terminate(nil)
+            }
+            return
+        }
         // LOCALDRUM_SELFTEST_RENDER=<song folder name>: render its chart to audio, print the file, quit
         if let name = ProcessInfo.processInfo.environment["LOCALDRUM_SELFTEST_RENDER"] {
             Task { @MainActor in
