@@ -235,8 +235,12 @@ final class AppModel {
                         try? await Task.sleep(for: .seconds(6))
                     }
                     report += PluginDrums.shared.diagnose()
+                    if ProcessInfo.processInfo.environment["LOCALDRUM_SELFTEST_PLUGIN_SCAN"] != nil {    // every key, 0.6 s apart
+                        _ = PluginDrums.shared.renderNotes((0..<128).map { (Double($0) * 0.6 + 0.2, $0, 110) }, duration: 128 * 0.6,
+                                                           to: URL(filePath: "/tmp/ld-plugin-scan.caf"))
+                    }
                     let pieces = DrumPiece.allCases.filter { $0 != .other }
-                    report += "order: " + pieces.map { "\($0)=\(PluginDrums.note(for: $0))" }.joined(separator: " ") + "\n"
+                    report += "order: " + pieces.map { "\($0)=\(PluginDrums.shared.note(for: $0))" }.joined(separator: " ") + "\n"
                     let hits = pieces.enumerated().map { (Double($0.offset) + 0.5, $0.element, 110) }
                     let t1 = Date()
                     let out = PluginDrums.shared.render(hits, duration: Double(pieces.count) + 1, to: URL(filePath: "/tmp/ld-plugin.caf"))

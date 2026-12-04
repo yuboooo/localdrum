@@ -42,6 +42,11 @@ import LocaldrumKit
     }
 
     private static func stateFile(_ r: PluginRef) -> URL { Paths.home.appending(path: "plugins/\(r.id).plist") }
+    static func keysFile(_ r: PluginRef) -> URL { Paths.home.appending(path: "plugins/\(r.id).keys.json") }
+    /// the plugin's key for each drum (General MIDI unless its keys file says otherwise)
+    private(set) var keys = PluginKeys.generalMIDI
+    /// drums that made no sound in the last check (not in the plugin's kit, or on another key)
+    private(set) var silentDrums: [DrumPiece] = []
 
     /// Load a plugin (nil: none). It's ready once it makes sound — sampled kits load their samples after opening.
     func load(_ r: PluginRef?) async {
@@ -72,6 +77,7 @@ import LocaldrumKit
             inst.auAudioUnit.isRenderingOffline = true          // lets disk-streaming samplers wait for their samples
             unit = inst
             engine = e
+            keys = PluginKeys.load(Self.keysFile(r))
             updateTag()
             await waitForSound(r)
         } catch {
@@ -86,78 +92,79 @@ import LocaldrumKit
         let au = u.auAudioUnit
         var r = "midiBlock \(au.scheduleMIDIEventBlock != nil) offline \(au.isRenderingOffline) outBusses \(au.outputBusses.count) "
         r += "fmt \(au.outputBusses.count > 0 ? au.outputBusses[0].format.description : "-")\n"
-        r += "state keys: \((au.fullState ?? [:]).keys.sorted().joined(separator: ","))\n"
+        r += "silent drums: \(silentDrums.map(\.rawValue))\n"
         r += "factory presets: \((au.factoryPresets ?? []).map(\.name).prefix(10))\n"
         for ch: UInt8 in [9, 0] {
             channel = ch
-            let peak = render([(0.3, 36, 120), (0.6, 38, 120), (0.9, 42, 120)], frames: Int(3 * rate), engine: e, unit: u, into: nil)
+            var peaks: [Float] = []
+            let peak = render([(0.3, 36, 120), (0.6, 38, 120)], frames: Int(2 * rate), engine: e, unit: u, into: nil, chunkPeaks: &peaks)
             r += "ch\(ch + 1) peak \(peak)\n"
         }
         channel = 9
         return r
     }
 
-    /// Ready once a test hit sounds (up to 30 s: kits load their samples after opening); else silent.
+    /// Ready once every drum sounds (up to 60 s: kits load their samples in the background after opening, the
+    /// cymbals last). If only some do by then, ready with those listed in `silentDrums`; none: silent (no kit).
     private func waitForSound(_ r: PluginRef) async {
         status = .loading
         onChange?()
-        for _ in 0..<60 {
+        var silent = Self.checked
+        for _ in 0..<120 {
             guard ref == r else { return }
-            if probe() { status = .ready; onChange?(); return }
+            silent = silentNow()
+            if silent.isEmpty { break }
             try? await Task.sleep(for: .milliseconds(500))
         }
-        status = .silent
+        silentDrums = silent
+        status = silent.contains(.kick) && silent.contains(.snare) ? .silent : .ready
     }
 
-    /// One kick and snare through the plugin into a scratch buffer: does it sound yet?
-    private func probe() -> Bool {
-        guard let e = engine, let u = unit else { return false }
-        let out = render([(0, 36, 110), (0.05, 38, 110)], frames: Int(0.5 * rate), engine: e, unit: u, into: nil)
-        return out > 0.001
+    /// the drums a check plays (the others share their keys or are rare)
+    static let checked: [DrumPiece] = [.kick, .snare, .snareRim, .hihatClosed, .hihatOpen, .hihatPedal, .tom1, .tom2, .tom3, .tom4,
+                                       .crash, .crash2, .ride, .rideBell]
+
+    /// Each checked drum once, 0.4 s apart, into a scratch buffer: which make no sound?
+    private func silentNow() -> [DrumPiece] {
+        guard let e = engine, let u = unit else { return Self.checked }
+        let gap = 0.4
+        let notes = Self.checked.enumerated().map { (Double($0.offset) * gap, keys[$0.element] ?? 38, 110) }
+        var peaks: [Float] = []
+        _ = render(notes, frames: Int(Double(notes.count) * gap * rate), engine: e, unit: u, into: nil, chunkPeaks: &peaks)
+        let perSlot = Int(gap * rate) / 512
+        return Self.checked.enumerated().filter { i, _ in
+            (peaks.dropFirst(i * perSlot).prefix(perSlot).max() ?? 0) < 0.003
+        }.map(\.element)
     }
 
     // MARK: rendering
 
-    /// The key for each drum. Drum plugins follow the General MIDI drum map; the rim is the rimshot (40), not GM's
-    /// side stick (37), because that's what an e-kit's rim zone is.
-    static func note(for piece: DrumPiece) -> Int {
-        switch piece {
-        case .kick: 36
-        case .snare: 38
-        case .snareRim: 40
-        case .hihatClosed: 42
-        case .hihatPedal: 44
-        case .hihatOpen: 46
-        case .tom1: 48
-        case .tom2: 45
-        case .tom3: 43
-        case .tom4: 41
-        case .crash: 49
-        case .crash2: 57
-        case .splash: 55
-        case .ride: 51
-        case .rideBell: 53
-        case .other: 38
-        }
-    }
+    /// The plugin's key for a drum.
+    func note(for piece: DrumPiece) -> Int { keys[piece] ?? PluginKeys.generalMIDI[piece] ?? 38 }
 
     /// Hits (seconds, drum, velocity) → an audio file; nil when no plugin is ready.
     func render(_ hits: [(Double, DrumPiece, Int)], duration: Double, to url: URL) -> URL? {
+        renderNotes(hits.filter { $0.0 >= 0 }.map { ($0.0, note(for: $0.1), $0.2) }, duration: duration, to: url)
+    }
+
+    /// Notes (seconds, MIDI key, velocity) → an audio file.
+    func renderNotes(_ events: [(Double, Int, Int)], duration: Double, to url: URL) -> URL? {
         guard status == .ready, let e = engine, let u = unit else { return nil }
-        let events = hits.filter { $0.0 >= 0 }.map { ($0.0, Self.note(for: $0.1), $0.2) }
         try? FileManager.default.removeItem(at: url)
         guard let file = try? AVAudioFile(forWriting: url, settings: [AVFormatIDKey: kAudioFormatAppleLossless, AVSampleRateKey: rate,
                                                                        AVNumberOfChannelsKey: 2, AVEncoderBitDepthHintKey: 24],
                                           commonFormat: .pcmFormatFloat32, interleaved: false) else { return nil }
         let frames = Int((max(duration, (events.map(\.0).max() ?? 0)) + 3) * rate)
-        _ = render(events, frames: frames, engine: e, unit: u, into: file)
+        var peaks: [Float] = []
+        _ = render(events, frames: frames, engine: e, unit: u, into: file, chunkPeaks: &peaks)
         file.close()
         return url
     }
 
-    /// Renders `frames` with the notes sent sample-accurately; writes to `file` if given; returns the peak.
+    /// Renders `frames` with the notes sent sample-accurately; writes to `file` if given; returns the peak, and
+    /// each 512-frame chunk's peak in `chunkPeaks`.
     private func render(_ notes: [(Double, Int, Int)], frames: Int, engine e: AVAudioEngine, unit u: AVAudioUnitMIDIInstrument,
-                        into file: AVAudioFile?) -> Float {
+                        into file: AVAudioFile?, chunkPeaks: inout [Float]) -> Float {
         // note-on, and a note-off 100 ms later (some plugins want them)
         var msgs: [(frame: Int, bytes: [UInt8])] = []
         for (t, n, v) in notes {
@@ -186,13 +193,16 @@ import LocaldrumKit
                 i += 1
             }
             guard (try? e.renderOffline(AVAudioFrameCount(n), to: buf)) == .success else { break }
+            var chunk: Float = 0
             if let ch = buf.floatChannelData {
                 for c in 0..<Int(buf.format.channelCount) {
                     var p: Float = 0
                     vDSP_maxmgv(ch[c], 1, &p, vDSP_Length(buf.frameLength))
-                    peak = max(peak, p)
+                    chunk = max(chunk, p)
                 }
             }
+            peak = max(peak, chunk)
+            chunkPeaks.append(chunk)
             if let file { try? file.write(from: buf) }
             done += n
         }
@@ -205,7 +215,8 @@ import LocaldrumKit
         guard let r = ref else { tag = "gm"; return }
         var h: UInt64 = 1469598103934665603
         let state = unit.flatMap { $0.auAudioUnit.fullState }.flatMap { try? PropertyListSerialization.data(fromPropertyList: $0, format: .binary, options: 0) } ?? Data()
-        for b in Data(r.id.utf8) + state { h = (h ^ UInt64(b)) &* 1099511628211 }
+        let keyText = keys.sorted { $0.key.rawValue < $1.key.rawValue }.map { "\($0.key.rawValue)=\($0.value)" }.joined(separator: ",")
+        for b in Data(r.id.utf8) + Data(keyText.utf8) + state { h = (h ^ UInt64(b)) &* 1099511628211 }
         tag = "au-" + String(h, radix: 36)
     }
 

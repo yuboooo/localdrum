@@ -200,7 +200,12 @@ struct DrumSoundRow: View {
                 Text("\(d.ref?.name ?? "The plugin") is loaded but has no kit yet: click Open…, choose a kit in its window, then close it.")
                     .foregroundStyle(.orange)
             case .loading: Text("Loading \(d.ref?.name ?? "the plugin")… (big kits take a while)")
-            case .ready: Text("Charts and your versions play through \(d.ref?.name ?? "the plugin"). Changes in its window apply to the next playback.")
+            case .ready:
+                Text("Charts and your versions play through \(d.ref?.name ?? "the plugin"). Changes in its window apply to the next playback.")
+                if !d.silentDrums.isEmpty {
+                    Text("No sound from: \(d.silentDrums.map(\.name).joined(separator: ", ")). Its kit may not have them, or the plugin puts them on other keys (see README › Drum sound).")
+                        .foregroundStyle(.orange)
+                }
             case let .failed(why): Text("\(d.ref?.name ?? "The plugin") didn't load: \(why).").foregroundStyle(.orange)
             }
         }

@@ -101,6 +101,8 @@ recording.
 settings), so another sound or other plugin settings render anew. The plugin's settings themselves are
 `~/.config/localdrum/plugins/<type-subtype-manufacturer>.plist` (the Audio Unit's own state), and
 `settings.json` › `drumPlugin` says which plugin (`type`, `subType`, `manufacturer` codes, `name`).
+`<id>.keys.json` (optional, user-written): `{"name": …, "keys": {"<drum>": <key 0–127>, …}}` — the plugin's key for
+each drum that isn't on its General MIDI key (see docs/drum-sound.md).
 
 ### `audio.json` — schema `localdrum.audiochart/1` (hits found in the recording)
 ```jsonc
