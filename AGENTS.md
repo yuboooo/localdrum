@@ -36,8 +36,8 @@
 - **Formats are versioned.** `take.json` (`localdrum.take/1`) and `*_drums.json` (`localdrum.drums/1`) are read by
   other tools (localcut). Add fields only with defaults; change meaning only with a new schema version;
   `<stem>_beats.json` must stay compatible with localcut's beat files.
-- **The chart is the player's.** Never change a chart without an explicit accept; write a new version for every
-  change; keep every version. Takes only ever *propose*.
+- **Two charts, both the player's.** The song's chart (from its audio) and *my chart* (from takes). Takes only
+  ever go to my chart; never change either without an explicit accept; every change is a new version.
 - **Songs, not services.** Describe song features generically ("the song that's playing", "your music app").
   Song recordings are the user's, on their Mac only (song folder, kept by default, Settings › Charts): never
   upload them, never put them (or any song-derived file) in the repository, tests or docs.

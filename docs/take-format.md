@@ -111,6 +111,10 @@ The whole recording is charted at once; the beat grid comes from these hits, and
 `transcriber/localdrum_transcribe.py` writes `{ "schema", "from", "to", "notes": [ {t, piece, velocity, confidence} ],
 "method" }`, times in song seconds (`--offset` + position in the piece), only hits between `from` and `to`.
 
+### `charts-mine/vNNN.json`, `proposals-mine.json` — *my chart*
+Same formats as the song's chart and proposals, built from your takes (the song's chart is never changed by
+takes). `song.json` › `myVersion` is the version in use.
+
 ### `proposals.json`
 ```jsonc
 { "pending":  [ { "bar": 12, "notes": [ … ], "takes": ["2026-01-01-120000"], "createdAt": "…" } ],

@@ -78,6 +78,8 @@ public struct Song: Codable, Sendable, Hashable, Identifiable {
     public var beatsSource: String?
     /// chart version in use (nil: no chart yet)
     public var currentVersion: Int?
+    /// "my chart" — the song as you play it, built from your takes — version in use (nil: none yet)
+    public var myVersion: Int?
 
     public init(id: String, title: String, artist: String, duration: Double, createdAt: Date = Date(),
                 beats: [Double] = [], beatsPerBar: Int = 4, beatsSource: String? = nil, currentVersion: Int? = nil) {

@@ -62,11 +62,15 @@ played.
     before it is compared with the chart: the Mac's output delay taken off, your overall lean removed, hits within
     60 ms of a chart note on the same drum matched to it, the rest snapped to sixteenths or triplets, double
     triggers merged, two hands and two feet — the song page tells you what was corrected. *Listen* plays your
-    version (the song's music + your drums, as played), *Tightened* nudges your drums halfway to the beat (feel
-    kept, lean gone), *Export* saves either as an .m4a in the take's folder.
-  - **Your chart, in versions** — record takes along with the song. Bars you play differently from the chart are
-    offered as *changes to review*: accept or reject each bar. Accepting writes a new version; nothing changes
-    behind your back, old versions stay, any version can be brought back. Unsteady bars and rejected changes are
+    version (the song's music + your drums) kept in step with the song — your drift through a section taken out,
+    your feel inside the bar kept; *Tightened* also nudges each hit halfway to the beat; *Export* saves either as an
+    .m4a in the take's folder.
+  - **My chart** — your takes build a chart of their own, next to the song's: the first take becomes *My chart
+    v1*, later takes propose the bars they play differently (accept / reject, versions, history — the same as the
+    song's chart, which your takes never change). Switch between *Song's chart* and *My chart*; in mine, bars that
+    differ from the song's chart are purple.
+  - **Charts in versions** — both charts change only by *changes to review* (per bar, accept or reject); every
+    accept writes a new version, old versions stay and can be brought back. Unsteady bars and rejected changes are
     never proposed; a change in a bar that also keeps going wrong is flagged as a probable habit, and *Accept Safe*
     skips it.
   - **Keeps going wrong** — bars that go wrong in several recent takes (missed notes, extra notes, wrong drum, or

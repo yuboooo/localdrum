@@ -172,7 +172,8 @@ function render(data) {
       const r = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
       r.setAttribute('x', x); r.setAttribute('y', y + 14); r.setAttribute('width', w); r.setAttribute('height', 70);
       r.setAttribute('rx', 6);
-      r.setAttribute('fill', bg === 'pending' ? 'rgba(10,132,255,0.14)' : bg === 'trouble' ? 'rgba(255,149,0,0.18)' : 'transparent');
+      r.setAttribute('fill', bg === 'pending' ? 'rgba(10,132,255,0.14)' : bg === 'trouble' ? 'rgba(255,149,0,0.18)'
+        : bg === 'diff' ? 'rgba(175,82,222,0.13)' : 'transparent');
       if (it.bars.some(b => b.index === data.selected)) { r.setAttribute('stroke', '#0a84ff'); r.setAttribute('stroke-width', '2'); }
       svg.insertBefore(r, svg.firstChild);
     }

@@ -6,13 +6,13 @@ import LocaldrumKit
 /// can play sample-locked with the song's recording. Cached per chart version in the song folder
 /// (`chart-v001.caf`; derived — safe to delete).
 enum ChartRenderer {
-    static func file(for chart: Chart, in folder: SongFolder) -> URL {
-        folder.url.appending(path: String(format: "chart-v%03d.caf", chart.version))
+    static func file(for chart: Chart, in folder: SongFolder, mine: Bool = false) -> URL {
+        folder.url.appending(path: String(format: mine ? "mychart-v%03d.caf" : "chart-v%03d.caf", chart.version))
     }
 
     /// The rendered chart (rendering it first if needed). Drafts (version 0) are rendered to a temporary file.
-    static func render(_ chart: Chart, song: Song, kit: KitMap, folder: SongFolder) -> URL? {
-        let url = chart.version > 0 ? file(for: chart, in: folder)
+    static func render(_ chart: Chart, song: Song, kit: KitMap, folder: SongFolder, mine: Bool = false) -> URL? {
+        let url = chart.version > 0 ? file(for: chart, in: folder, mine: mine)
             : FileManager.default.temporaryDirectory.appending(path: "localdrum-draft-\(UUID().uuidString).caf")
         if chart.version > 0, FileManager.default.fileExists(atPath: url.path) { return url }
         guard let grid = song.grid else { return nil }

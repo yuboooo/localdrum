@@ -81,3 +81,15 @@ public struct Grid: Sendable, Equatable {
         return beats[k]
     }
 }
+
+extension Array {
+    /// First index whose element does not satisfy `belongs` (the array must be partitioned by it).
+    func partitionPoint(_ belongs: (Element) -> Bool) -> Int {
+        var lo = 0, hi = count
+        while lo < hi {
+            let m = (lo + hi) / 2
+            if belongs(self[m]) { lo = m + 1 } else { hi = m }
+        }
+        return lo
+    }
+}

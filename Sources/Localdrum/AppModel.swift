@@ -161,6 +161,8 @@ final class AppModel {
         }
         refreshTakes()
         refreshSongs()
+        songs.forEach { SongLibrary.migrateTakesToMyChart($0) }        // takes now go into "my chart"
+        refreshSongs()
         refreshDevices()
         player.start { [weak self] t in Task { @MainActor in self?.trackChanged(t) } }
         if settings.recordVideo { Task { await enableCamera() } }
@@ -534,13 +536,13 @@ final class AppModel {
     /// take folder; shown in Finder.
     func exportVersion(_ folder: TakeFolder, tightened: Bool) {
         guard let take = try? folder.load(), let ref = take.song, let sf = songFolder(id: ref.id), let song = try? sf.song() else { return }
-        let hits = tightened ? TakeCorrection.tightened(take, song: song, chart: sf.currentChart(), amount: 0.5) : TakeCorrection.songHits(take)
-        let drums = folder.url.appending(path: tightened ? "my-drums-tight.caf" : "my-drums.caf")
+        let hits = TakeCorrection.tightened(take, song: song, chart: sf.currentChart(), amount: tightened ? 0.5 : 0)
+        let drums = folder.url.appending(path: tightened ? "my-drums-tight.caf" : "my-drums-aligned.caf")
         if !FileManager.default.fileExists(atPath: drums.path) {
             guard ChartRenderer.render(hits.map { ($0.t, $0.piece, $0.velocity) }, duration: song.duration, to: drums) != nil else { return }
         }
         let music = sf.hasStems ? sf.musicStemFile : sf.recordingFile
-        let out = folder.url.appending(path: tightened ? "my-version-tightened.m4a" : "my-version.m4a")
+        let out = folder.url.appending(path: tightened ? "my-version-tightened.m4a" : "my-version-aligned.m4a")
         Task.detached {
             if VersionMixer.mix([music, drums], to: out) {
                 await MainActor.run { NSWorkspace.shared.activateFileViewerSelecting([out]) }
@@ -645,18 +647,18 @@ final class AppModel {
         return songs.first { (try? $0.song().id) == id }
     }
 
-    func acceptProposals(_ ids: [String], in folder: SongFolder) {
-        _ = try? SongLibrary.accept(ids, in: folder)
+    func acceptProposals(_ ids: [String], in folder: SongFolder, line: SongLibrary.Line = .song) {
+        _ = try? SongLibrary.accept(ids, in: folder, line: line)
         refreshSongs()
     }
 
-    func rejectProposals(_ ids: [String], in folder: SongFolder) {
-        try? SongLibrary.reject(ids, in: folder)
+    func rejectProposals(_ ids: [String], in folder: SongFolder, line: SongLibrary.Line = .song) {
+        try? SongLibrary.reject(ids, in: folder, line: line)
         refreshSongs()
     }
 
-    func revert(_ folder: SongFolder, to v: Int) {
-        _ = try? SongLibrary.revert(to: v, in: folder)
+    func revert(_ folder: SongFolder, to v: Int, line: SongLibrary.Line = .song) {
+        _ = try? SongLibrary.revert(to: v, in: folder, line: line)
         refreshSongs()
     }
 
