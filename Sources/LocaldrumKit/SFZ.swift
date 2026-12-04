@@ -18,6 +18,13 @@ public struct SFZ: Sendable {
         public var velTrack: Double
         public var group: Int
         public var offBy: Int?
+        /// velocity curve points (amp_velcurve_N): velocity → gain 0…1
+        public var velCurve: [Int: Double] = [:]
+        /// fixed level from cc-linked amplitudes (amplitude_oncc: a mic's level set by its controller's default)
+        public var ccGain: Double = 1
+        /// controller conditions (locc / hicc) checked when a hit plays, e.g. the hi-hat pedal (cc4)
+        public var ccLo: [Int: Int] = [:]
+        public var ccHi: [Int: Int] = [:]
     }
 
     public var regions: [Region]
@@ -117,15 +124,28 @@ public struct SFZ: Sendable {
 
     static func makeRegion(_ o: [String: String], root: URL, control: [String: String]) -> Region? {
         guard let sample = o["sample"], (o["trigger"] ?? "attack") == "attack" else { return nil }
-        // cc conditions against the kit's defaults (set_ccN), else 0
+        // cc conditions: ones with a kit default (set_ccN) are settled now; the rest (the hi-hat pedal) per hit
+        var ccLo: [Int: Int] = [:], ccHi: [Int: Int] = [:]
         for (k, v) in o where k.hasPrefix("locc") || k.hasPrefix("hicc") {
-            let n = String(k.dropFirst(4))
-            let value = Double(control["set_cc" + n] ?? "0") ?? 0
-            let limit = Double(v) ?? 0
-            if k.hasPrefix("locc") && value < limit { return nil }
-            if k.hasPrefix("hicc") && value > limit { return nil }
+            guard let n = Int(k.dropFirst(4)), let limit = Int(Double(v) ?? 0) as Int? else { continue }
+            if let d = control["set_cc\(n)"].flatMap(Double.init) {
+                if k.hasPrefix("locc") && d < Double(limit) { return nil }
+                if k.hasPrefix("hicc") && d > Double(limit) { return nil }
+            } else if k.hasPrefix("locc") { ccLo[n] = limit } else { ccHi[n] = limit }
         }
         func int(_ k: String, _ d: Int) -> Int { o[k].flatMap { Int($0) ?? noteNumber($0) } ?? d }
+        // a mic's level from its controller (amplitude_oncc101=100 with set_cc101=127 → full; with 0 → off)
+        var ccGain = 1.0
+        for (k, v) in o where k.hasPrefix("amplitude_oncc") {
+            let n = String(k.dropFirst("amplitude_oncc".count))
+            let cc = Double(control["set_cc" + n] ?? "0") ?? 0
+            ccGain *= cc / 127 * (Double(v) ?? 100) / 100
+        }
+        if o.keys.contains(where: { $0.hasPrefix("amplitude_oncc") }) && ccGain <= 0.001 { return nil }   // that mic is off
+        var curve: [Int: Double] = [:]
+        for (k, v) in o where k.hasPrefix("amp_velcurve_") {
+            if let n = Int(k.dropFirst("amp_velcurve_".count)), let g = Double(v) { curve[n] = g }
+        }
         let key = o["key"].flatMap { Int($0) ?? noteNumber($0) }
         let path = (o["default_path"] ?? "") + sample.replacingOccurrences(of: "\\", with: "/")
         return Region(sample: root.appending(path: path).standardizedFileURL,
@@ -133,7 +153,8 @@ public struct SFZ: Sendable {
                       lovel: int("lovel", 1), hivel: int("hivel", 127),
                       seqLength: int("seq_length", 1), seqPosition: int("seq_position", 1),
                       volumeDB: Double(o["volume"] ?? "0") ?? 0, velTrack: Double(o["amp_veltrack"] ?? "100") ?? 100,
-                      group: int("group", 0), offBy: o["off_by"].flatMap(Int.init))
+                      group: int("group", 0), offBy: o["off_by"].flatMap(Int.init), velCurve: curve, ccGain: ccGain,
+                      ccLo: ccLo, ccHi: ccHi)
     }
 
     /// "c4" / "f#3" → MIDI note (c4 = 60)
@@ -148,18 +169,39 @@ public struct SFZ: Sendable {
     }
 
     /// The regions a hit plays: key and velocity match, and the round robin's turn (`counter` counts hits per key).
-    public func regions(note: Int, velocity: Int, counter: Int) -> [Region] {
+    public func regions(note: Int, velocity: Int, counter: Int, cc: [Int: Int] = [:]) -> [Region] {
         regions.filter { r in
             r.lokey <= note && note <= r.hikey && r.lovel <= velocity && velocity <= r.hivel
                 && (r.seqLength <= 1 || ((counter % r.seqLength) + 1) == r.seqPosition)
+                && r.ccLo.allSatisfy { (cc[$0.key] ?? 0) >= $0.value } && r.ccHi.allSatisfy { (cc[$0.key] ?? 0) <= $0.value }
         }
     }
 
-    /// Gain of a region for a velocity (SFZ default curve: (vel/127)² scaled by amp_veltrack), with its volume.
+    /// Gain of a region for a velocity, with its volume and mic level. The velocity curve is the region's own
+    /// (amp_velcurve_N points, linear in between, from (0, 0) to (127, 1) unless given), else the SFZ default
+    /// (vel/127)², both scaled by amp_veltrack.
     public static func gain(_ r: Region, velocity: Int) -> Double {
-        let v = Double(velocity) / 127
+        let v = Double(max(0, min(127, velocity)))
         let track = r.velTrack / 100
-        let curve = 1 - track + track * v * v
-        return curve * pow(10, r.volumeDB / 20)
+        var curve: Double
+        if r.velCurve.isEmpty {
+            curve = (v / 127) * (v / 127)
+        } else {
+            var pts = r.velCurve
+            if pts[0] == nil { pts[0] = 0 }
+            if pts[127] == nil { pts[127] = 1 }
+            let keys = pts.keys.sorted()
+            let hi = keys.first { Double($0) >= v } ?? 127
+            let lo = keys.last { Double($0) <= v } ?? 0
+            if hi == lo { curve = pts[lo]! }
+            else {
+                let f = (v - Double(lo)) / Double(hi - lo)
+                curve = pts[lo]! + f * (pts[hi]! - pts[lo]!)
+            }
+            // past the last defined point the region is at its top level (its layer ends there)
+            if let last = r.velCurve.keys.max(), Double(last) <= v { curve = max(curve, r.velCurve[last]!) }
+        }
+        let g = 1 - track + track * curve
+        return g * pow(10, r.volumeDB / 20) * r.ccGain
     }
 }

@@ -48,9 +48,10 @@ played.
   - **The song player** — the song's recording and its chart together, like an editor's transport: play / pause
     (Space), back to the start, ← → by bar, where you are (bar · time); a waveform timeline with bar numbers — click
     to jump, drag across to loop that stretch (snapped to bars, seamless); click a bar in the notation to jump there;
-    speed 50–100% (pitch kept). What you hear is two choices on the bar: **Music** — the song, the song
-    *without drums*, or none — and **Drums** on top — none, the chart, or *one of your takes* (aligned, or
-    tightened); a levels button balances the two. Space plays / pauses, also while the notation has the keyboard. Sound: *This Mac* (default) renders the chart to
+    speed 50–100% (pitch kept). What you hear is four tracks under the timeline, each switched on or off:
+    *Music without drums*, *the song's drums* (both separated from the recording), *the chart* (the one shown,
+    played by the kit) and *my take* (what you played, in step with the song, played by the kit); a line says what
+    you hear, and a levels button balances them. Space plays / pauses, also while the notation has the keyboard. Sound: *This Mac* (default) renders the chart to
     audio and plays it on the same timeline as the recording — locked to the sample, whatever the headphones;
     *Your kit* sends MIDI to the module, early by the Mac's reported output latency; *Follow Spotify* plays the
     chart along with the music app instead. The notation is spaced in proportion to time (equal bars, each
@@ -161,8 +162,10 @@ localdrum path                          where takes and settings live
   - `ChartCleanup` (Swift) then writes it down like a drummer would: snapped to the song's beat, one hi-hat state
     per slot, two hands and two feet, bars of the same groove made consistent.
 - **Drum sound** — charts and your versions are rendered with a multi-sampled acoustic kit, *Virtuosity Drums*
-  (Versilian Studios, CC0): every velocity layer and round robin, close + overhead mics mixed as the kit's author
-  set them, an open hi-hat cut by the closed one, each hit lined up on its attack. A one-time download of about
+  (Versilian Studios, CC0), the full program: every velocity layer and round robin with the kit's own velocity
+  curves, all its mics (kick, snare, overheads, room) at the author's levels, the hi-hat opened and closed by its
+  pedal and choked, each hit lined up on its attack — then a drum bus (low shelf, a 400 Hz dip, air, glue
+  compression) as a producer would. A one-time download of about
   1.2 GB (**Settings › Sound › Drum sound**, or `scripts/install-drumkit.sh`); without it, the Mac's basic drum
   sounds. localdrum reads the kit's SFZ files itself (`SFZ.swift`, `KitSampler.swift`).
 - **Kit sounds** (optional) — macOS's built-in General MIDI drum kit through `AVAudioUnitSampler`.

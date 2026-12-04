@@ -97,7 +97,9 @@ import Testing
     <region> sample=../Samples/never.flac
     """.write(to: dir.appending(path: "Programs/kit.sfz"), atomically: true, encoding: .utf8)
     let kit = try SFZ.load(dir.appending(path: "Programs/kit.sfz"))
-    #expect(kit.regions.count == 5)                                   // the cc5-gated region is left out
+    #expect(kit.regions.count == 6)
+    #expect(kit.regions(note: 40, velocity: 90, counter: 0).isEmpty)              // gated by cc5 ≥ 64 (0 here)
+    #expect(kit.regions(note: 40, velocity: 90, counter: 0, cc: [5: 100]).count == 1)
     let soft1 = kit.regions(note: 38, velocity: 40, counter: 0), soft2 = kit.regions(note: 38, velocity: 40, counter: 1)
     #expect(soft1.map(\.sample.lastPathComponent) == ["snare vl1 rr1.flac"])
     #expect(soft2.map(\.sample.lastPathComponent) == ["snare vl1 rr2.flac"])
@@ -108,5 +110,41 @@ import Testing
     #expect(abs(SFZ.gain(hh, velocity: 127) - 0.501) < 0.01)           // −6 dB, full velocity tracking
     #expect(SFZ.gain(soft1[0], velocity: 10) == 1)                     // amp_veltrack=0
     #expect(SFZ.noteNumber("c4") == 60 && SFZ.noteNumber("f#2") == 42)
+    // a layer that reaches full level at its top velocity (amp_velcurve_42=1), and a kick that never drops below 0.4
+    let layer = SFZ.Region(sample: dir, lokey: 49, hikey: 49, lovel: 1, hivel: 42, seqLength: 1, seqPosition: 1, volumeDB: 0,
+                           velTrack: 100, group: 0, offBy: nil, velCurve: [42: 1])
+    #expect(abs(SFZ.gain(layer, velocity: 21) - 0.5) < 0.01)
+    #expect(SFZ.gain(layer, velocity: 42) == 1)
+    let kick = SFZ.Region(sample: dir, lokey: 36, hikey: 36, lovel: 1, hivel: 127, seqLength: 1, seqPosition: 1, volumeDB: 0,
+                          velTrack: 100, group: 0, offBy: nil, velCurve: [1: 0.4])
+    #expect(SFZ.gain(kick, velocity: 1) == 0.4)
+    #expect(abs(SFZ.gain(kick, velocity: 64) - 0.7) < 0.01)
     try? FileManager.default.removeItem(at: dir)
+}
+
+/// Not a check: prints what a real kit plays per drum (LOCALDRUM_KIT_SFZ=<path to .sfz>).
+@Test func inspectKitIfAsked() throws {
+    guard let p = ProcessInfo.processInfo.environment["LOCALDRUM_KIT_SFZ"] else { return }
+    let kit = try SFZ.load(URL(filePath: p))
+    print("KIT regions:", kit.regions.count)
+    for (name, note) in [("kick", 36), ("snare", 38), ("hihat", 42), ("open hh", 46), ("crash", 49), ("ride", 51), ("tom hi", 48), ("tom lo", 41)] {
+        for v in [40, 80, 120] {
+            let r = kit.regions(note: note, velocity: v, counter: 0, cc: [4: note == 46 ? 0 : 127])
+            let g = r.map { SFZ.gain($0, velocity: v) }
+            print("KIT \(name) v\(v): \(r.count) regions, gains \(g.map { String(format: "%.2f", $0) }.joined(separator: " ")) e.g. \(r.first.map { $0.sample.lastPathComponent } ?? "-")")
+        }
+    }
+}
+
+@Test func inspectHatsIfAsked() throws {
+    guard let p = ProcessInfo.processInfo.environment["LOCALDRUM_KIT_SFZ"] else { return }
+    let kit = try SFZ.load(URL(filePath: p))
+    for note in [42, 44, 46] {
+        for c4 in [0, 40, 90, 127] {
+            let r = kit.regions(note: note, velocity: 80, counter: 0, cc: [4: c4])
+            print("HAT note \(note) cc4 \(c4): \(r.count) — \(Set(r.map { $0.sample.deletingLastPathComponent().lastPathComponent + "/" + $0.sample.lastPathComponent.replacingOccurrences(of: "_vl3_rr1.flac", with: "") }).sorted().prefix(6))")
+        }
+    }
+    let k46 = kit.regions.filter { $0.lokey <= 46 && 46 <= $0.hikey }
+    print("HAT key46 regions:", k46.count, k46.first.map { "\($0.ccLo) \($0.ccHi)" } ?? "")
 }

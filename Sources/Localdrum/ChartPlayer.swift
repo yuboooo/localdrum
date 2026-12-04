@@ -22,35 +22,48 @@ final class ChartPlayer {
     var sound: Sound = .mac { didSet { if oldValue != sound { restart() } } }
     var speed = 1.0 { didSet { if oldValue != speed { restart() } } }
     var loop: ClosedRange<Double>? { didSet { if oldValue != loop { restart() } } }
-    /// What you hear: the music (the song with its drums, without them, or none) and the drums on top (none, the
-    /// chart, or one of your takes).
-    enum Music: String, CaseIterable, Identifiable {
-        case song, drumless, off
-        var id: String { rawValue }
-        var name: String { switch self { case .song: "The song"; case .drumless: "Without drums"; case .off: "No music" } }
-    }
-    enum Drums: String, CaseIterable, Identifiable {
-        case off, chart, take
-        var id: String { rawValue }
-    }
-
-    var music: Music = .song { didSet { applyMix() } }
-    var drums: Drums = .chart { didSet { if oldValue != drums { restart() }; applyMix() } }
+    /// What you hear: four tracks, each on or off with its own level (like a stem player).
+    /// - music: the song without its drums (or the whole song, if it hasn't been split)
+    /// - songDrums: the song's own drums, separated from the recording
+    /// - chart: the chart shown on the page (the song's or mine), played by the sampled kit
+    /// - take: one of your takes — what you played, kept in step with the song — played by the sampled kit
+    var musicOn = true { didSet { applyMix() } }
+    var songDrumsOn = true { didSet { applyMix() } }
+    var chartOn = true { didSet { if oldValue != chartOn { restart() }; applyMix() } }
+    var takeOn = false { didSet { if oldValue != takeOn { restart() }; applyMix() } }
     var musicLevel: Float = 1 { didSet { applyMix() } }
-    var drumsLevel: Float = 1 { didSet { applyMix() } }
-    /// the take whose drums play when `drums == .take`
+    var songDrumsLevel: Float = 1 { didSet { applyMix() } }
+    var chartLevel: Float = 1 { didSet { applyMix() } }
+    var takeLevel: Float = 1 { didSet { applyMix() } }
+    /// the take on the "my take" track
     private(set) var mine: (name: String, url: URL, folder: TakeFolder, tightened: Bool)?
 
-    private var chartVolume: Float { drums == .chart ? drumsLevel : 0 }
+    private var chartVolume: Float { chartOn ? chartLevel : 0 }
 
     private func applyMix() {
-        let musicVol: Float = music == .off ? 0 : musicLevel
-        let songDrums: Float = music == .song ? musicLevel : 0
-        model?.audio.setMix(music: musicVol, songDrums: songDrums, chart: chartVolume, mine: drums == .take && mine != nil ? drumsLevel : 0)
+        let split = folder?.hasStems == true
+        let music: Float = musicOn ? musicLevel : 0
+        // an unsplit song is one track: "music" then means the whole song
+        let songDrums: Float = split ? (songDrumsOn ? songDrumsLevel : 0) : music
+        model?.audio.setMix(music: music, songDrums: songDrums, chart: chartVolume, mine: takeOn && mine != nil ? takeLevel : 0)
+    }
+
+    /// In words, what you hear now.
+    var hearing: String {
+        let split = folder?.hasStems == true
+        var parts: [String] = []
+        if musicOn && (!split || songDrumsOn) { parts.append("the song") }
+        else if musicOn { parts.append("the song without its drums") }
+        else if split && songDrumsOn { parts.append("only the song's drums") }
+        if chartOn { parts.append((line == .mine ? "my chart" : "the song's chart") + " (played by the kit)") }
+        if takeOn, let m = mine { parts.append("my take of \(m.name) (what I played, in step with the song)") }
+        return parts.isEmpty ? "Nothing — turn a track on" : "You hear " + parts.joined(separator: " + ")
     }
 
     /// Mute everything (tests), and back.
-    func setMuted(_ on: Bool) { (musicLevel, drumsLevel) = on ? (0, 0) : (1, 1) }
+    func setMuted(_ on: Bool) {
+        (musicLevel, songDrumsLevel, chartLevel, takeLevel) = on ? (0, 0, 0, 0) : (1, 1, 1, 1)
+    }
 
     // recording a take along with the song
     private(set) var isRecording = false
@@ -68,8 +81,10 @@ final class ChartPlayer {
         guard !isRecording, song != nil else { return }
         loop = nil
         // you play the drums: hear the song without them, and no other drums
-        if folder?.hasStems == true { music = .drumless }
-        drums = .off
+        musicOn = true
+        if folder?.hasStems == true { songDrumsOn = false }
+        chartOn = false
+        takeOn = false
         if !isPlaying { play() }
         guard isPlaying, !followsMusicApp else { return }
         takeStartHost = HostClock.now()
@@ -119,14 +134,16 @@ final class ChartPlayer {
             guard ChartRenderer.render(hits.map { ($0.t, $0.piece, $0.velocity) }, duration: song.duration, to: url) != nil else { return }
         }
         mine = (Format.date(take.createdAt), url, folder, tightened)
-        if drums == .take { restart() } else { drums = .take }
+        if takeOn { restart() } else { takeOn = true }
         applyMix()
     }
 
     /// Listen to a take: the song without its drums (if split) and your drums, from where the take starts.
     func listen(to folder: TakeFolder, take: Take, tightened: Bool) {
         useTake(folder, take: take, tightened: tightened)
-        music = self.folder?.hasStems == true ? .drumless : .song
+        musicOn = true
+        if self.folder?.hasStems == true { songDrumsOn = false }
+        chartOn = false
         let from = take.song?.songRanges.first?.lowerBound ?? 0
         play(from: max(0, from - 1))
     }
@@ -245,15 +262,15 @@ final class ChartPlayer {
         rendered = false
         applyMix()
         if !follow {
-            let drums = sound == .mac && self.drums == .chart
+            let drums = sound == .mac && chartOn
                 ? ChartRenderer.render(chart, song: song, kit: model?.settings.kit ?? .generalMIDI, folder: folder, mine: line == .mine) : nil
             rendered = drums != nil
             let split = folder.hasStems
             let tracks = AudioEngine.Tracks(song: hasRecording && !split ? recording : nil,
                                             music: split ? folder.musicStemFile : nil, songDrums: split ? folder.drumsStemFile : nil,
-                                            chart: drums, mine: self.drums == .take ? mine?.url : nil)
+                                            chart: drums, mine: takeOn ? mine?.url : nil)
             let ok = audio.play(tracks, from: from, loop: loop, rate: speed, atHost: startHost)
-            if !ok, sound == .mac, self.drums == .chart { return }
+            if !ok, sound == .mac, chartOn { return }
         }
         if sound == .kit { midi.connect(preferring: model?.deviceName) }
         scheduledUntil = 0
@@ -266,7 +283,7 @@ final class ChartPlayer {
     private func tick() {
         let now = HostClock.now()
         if !followsMusicApp, loop == nil, position >= duration { stop(); return }
-        guard (sound == .kit && drums == .chart) || followsMusicApp else { return }   // rendered audio needs nothing from us
+        guard (sound == .kit && chartOn) || followsMusicApp else { return }   // rendered audio needs nothing from us
         if followsMusicApp {
             guard let tr = model?.nowPlaying, tr.playing else { return }
             // send what the music app will play in the next 250 ms
