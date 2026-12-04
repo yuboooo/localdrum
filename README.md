@@ -48,9 +48,9 @@ played.
   - **The song player** — the song's recording and its chart together, like an editor's transport: play / pause
     (Space), back to the start, ← → by bar, where you are (bar · time); a waveform timeline with bar numbers — click
     to jump, drag across to loop that stretch (snapped to bars, seamless); click a bar in the notation to jump there;
-    speed 50–100% (pitch kept); *Mix*: what you hear — the song, the song **without its drums** (play them
-    yourself), **only the song's drums** (hear how they're played), only the chart, or the song + the chart — or
-    set the three levels (music, the song's drums, the chart's drums) yourself. Sound: *This Mac* (default) renders the chart to
+    speed 50–100% (pitch kept). What you hear is two choices on the bar: **Music** — the song, the song
+    *without drums*, or none — and **Drums** on top — none, the chart, or *one of your takes* (aligned, or
+    tightened); a levels button balances the two. Space plays / pauses, also while the notation has the keyboard. Sound: *This Mac* (default) renders the chart to
     audio and plays it on the same timeline as the recording — locked to the sample, whatever the headphones;
     *Your kit* sends MIDI to the module, early by the Mac's reported output latency; *Follow Spotify* plays the
     chart along with the music app instead. The notation is spaced in proportion to time (equal bars, each

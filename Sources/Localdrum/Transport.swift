@@ -52,18 +52,6 @@ struct Transport: View {
                     }
                 }
                 Spacer()
-                if let m = p.mine {
-                    HStack(spacing: 4) {
-                        Image(systemName: "person.wave.2")
-                        Text("Your take \(m.name)").lineLimit(1)
-                        Button { p.stopListening() } label: { Image(systemName: "xmark.circle.fill") }
-                            .buttonStyle(.borderless)
-                            .help("Back to the chart")
-                    }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 4)
-                    .background(Color.orange.opacity(0.15), in: Capsule())
-                }
                 if let l = p.loop, let g = song.grid {
                     let a = Int(floor(g.position(at: l.lowerBound) / Double(song.beatsPerBar))) + 1
                     let b = Int(ceil(g.position(at: l.upperBound) / Double(song.beatsPerBar)))
@@ -87,7 +75,39 @@ struct Transport: View {
                     .menuStyle(.button)
                     .fixedSize()
                     .help("Speed — the song keeps its pitch")
-                Button { showMix.toggle() } label: { Label(p.preset.map(\.short) ?? "Mix", systemImage: "slider.vertical.3") }
+                Menu {
+                    Picker("Music", selection: $player.music) {
+                        ForEach(ChartPlayer.Music.allCases) { m in
+                            Text(m.name).tag(m).disabled(m == .drumless && !folder.hasStems)
+                        }
+                    }
+                    .pickerStyle(.inline)
+                } label: { Label(p.music.name, systemImage: "music.note") }
+                    .menuStyle(.button)
+                    .fixedSize()
+                    .help(folder.hasStems ? "The music you hear" : "The music you hear (\"without drums\" once the song has been split)")
+                Menu {
+                    Button { p.drums = .off } label: { check(p.drums == .off, "No drums") }
+                    Button { p.drums = .chart } label: { check(p.drums == .chart, line == .mine ? "My chart" : "The song's chart") }
+                    let takes = SongLibrary.takes(forSongID: song.id)
+                    if !takes.isEmpty {
+                        Section("Your takes") {
+                            ForEach(takes, id: \.0) { f, t in
+                                Button { p.useTake(f, take: t, tightened: false) } label: {
+                                    check(p.drums == .take && p.mine?.folder == f && p.mine?.tightened == false, Format.date(t.createdAt))
+                                }
+                                Button { p.useTake(f, take: t, tightened: true) } label: {
+                                    check(p.drums == .take && p.mine?.folder == f && p.mine?.tightened == true, Format.date(t.createdAt) + " — tightened")
+                                }
+                            }
+                        }
+                    }
+                } label: { Label(drumsLabel(p), systemImage: "circle.grid.2x2") }
+                    .menuStyle(.button)
+                    .fixedSize()
+                    .help("The drums on top: none, the chart, or one of your takes (kept in step with the song)")
+                Button { showMix.toggle() } label: { Image(systemName: "slider.vertical.3") }
+                    .help("Levels")
                     .popover(isPresented: $showMix) { MixPopover(folder: folder) }
                 Menu {
                     Picker("Sound", selection: $player.sound) {
@@ -117,6 +137,18 @@ struct Transport: View {
         .task(id: song.id) { peaks = await Self.waveform(folder.recordingFile, bins: 1600) }
         .onKeyPress(.leftArrow) { step(-1); return .handled }
         .onKeyPress(.rightArrow) { step(1); return .handled }
+    }
+
+    private func check(_ on: Bool, _ title: String) -> some View {
+        Label(title, systemImage: on ? "checkmark" : "")
+    }
+
+    private func drumsLabel(_ p: ChartPlayer) -> String {
+        switch p.drums {
+        case .off: "No drums"
+        case .chart: line == .mine ? "My chart" : "Chart"
+        case .take: p.mine.map { "My take" + ($0.tightened ? " (tight)" : "") } ?? "My take"
+        }
     }
 
     private func step(_ bars: Int) {
@@ -275,37 +307,23 @@ struct MixPopover: View {
 
     var body: some View {
         @Bindable var p = model.chartPlayer!
-        let split = folder.hasStems
         VStack(alignment: .leading, spacing: 12) {
-            Text("What you hear").font(.headline)
-            Picker("", selection: Binding(get: { p.preset }, set: { if let v = $0 { p.apply(v) } })) {
-                ForEach(ChartPlayer.MixPreset.allCases.filter { $0 != .mine || p.mine != nil }) { m in
-                    Text(m.name).tag(Optional(m))
-                        .disabled(!split && (m == .drumless || m == .songDrums || m == .mine))
-                }
-                if p.preset == nil { Text("Your own mix").tag(Optional<ChartPlayer.MixPreset>.none) }
+            Text("Levels").font(.headline)
+            VStack(alignment: .leading, spacing: 2) {
+                Label("Music — \(p.music.name.lowercased())", systemImage: "music.note").font(.callout)
+                Slider(value: $p.musicLevel, in: 0...1)
             }
-            .pickerStyle(.radioGroup)
-            .labelsHidden()
-            Divider()
-            slider(split ? "Music without drums" : "The song", "music.note", $p.musicVolume)
-            if split { slider("The song's drums", "waveform", $p.songDrumsVolume) }
-            slider("The chart's drums", "music.note.list", $p.chartVolume)
-            if p.mine != nil { slider("Your take", "person.wave.2", $p.mineVolume) }
-            if !split {
+            VStack(alignment: .leading, spacing: 2) {
+                Label("Drums on top", systemImage: "circle.grid.2x2").font(.callout)
+                Slider(value: $p.drumsLevel, in: 0...1)
+            }
+            if !folder.hasStems {
                 Text(model.chartMaker.separating != nil ? "Separating the song into music and drums…"
-                     : "The song hasn't been split into music and drums yet.")
+                     : "Without drums becomes available once the song has been split.")
                     .font(.caption).foregroundStyle(.secondary)
             }
         }
         .padding(16)
-        .frame(width: 320)
-    }
-
-    private func slider(_ title: String, _ icon: String, _ v: Binding<Float>) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Label(title, systemImage: icon).font(.callout)
-            Slider(value: v, in: 0...1)
-        }
+        .frame(width: 280)
     }
 }

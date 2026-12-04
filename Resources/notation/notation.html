@@ -398,6 +398,10 @@ function draw() {
   }
 }
 
+// Space plays / pauses (the page would otherwise scroll)
+window.addEventListener('keydown', e => {
+  if (e.code === 'Space' && !e.metaKey && !e.ctrlKey && !e.altKey) { e.preventDefault(); send('space', 1); }
+});
 window.addEventListener('resize', () => { if (state) render(Object.assign({}, state, { width: document.body.clientWidth })); });
 send('ready', 1);
 </script>

@@ -174,14 +174,15 @@ final class AppModel {
         case "kit": selection = .kit
         case "latest": if let f = takes.first { selection = .take(f.url) }
         case "song": if let f = songs.first { selection = .song(f.url) }
+        case let v? where v.hasPrefix("take:"):            // take:<folder name>
+            if let f = takes.first(where: { $0.url.lastPathComponent == String(v.dropFirst(5)) }) { selection = .take(f.url) }
         case let v? where v.hasPrefix("song:"):            // song:<folder name>
             if let f = songs.first(where: { $0.url.lastPathComponent == String(v.dropFirst(5)) }) { selection = .song(f.url) }
             // LOCALDRUM_AUTOPLAY=<seconds>: start the song player there, muted (for checking playback without clicking)
             if let at = ProcessInfo.processInfo.environment["LOCALDRUM_AUTOPLAY"].flatMap(Double.init) {
                 Task { @MainActor in
                     try? await Task.sleep(for: .seconds(2.5))
-                    let saved = (chartPlayer.musicVolume, chartPlayer.songDrumsVolume, chartPlayer.chartVolume)
-                    (chartPlayer.musicVolume, chartPlayer.songDrumsVolume, chartPlayer.chartVolume) = (0, 0, 0)
+                    chartPlayer.setMuted(true)
                     chartPlayer.play(from: at)
                     // LOCALDRUM_AUTORECORD=1: record a take meanwhile (pair with scripts/fake-kit.swift)
                     let rec = ProcessInfo.processInfo.environment["LOCALDRUM_AUTORECORD"] != nil
@@ -193,12 +194,11 @@ final class AppModel {
                             try? line.write(toFile: NSTemporaryDirectory() + "localdrum-autorecord.txt", atomically: true, encoding: .utf8)
                         }
                         chartPlayer.record()
-                        (chartPlayer.musicVolume, chartPlayer.songDrumsVolume) = (0, 0)
                     }
                     try? await Task.sleep(for: .seconds(8))
                     if rec { chartPlayer.stopRecording(); chartPlayer.onTake = saveTake }
                     chartPlayer.pause()
-                    (chartPlayer.musicVolume, chartPlayer.songDrumsVolume, chartPlayer.chartVolume) = saved   // never left muted
+                    chartPlayer.setMuted(false)                 // never left muted
                 }
             }
         case "exercise":                        // the first exercise of the first song's first trouble spot

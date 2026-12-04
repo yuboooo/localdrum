@@ -27,6 +27,8 @@ struct NotationView: NSViewRepresentable {
         var visible: Bool
     }
     var onSelect: (Int) -> Void
+    /// Space pressed while the notation has the keyboard
+    var onSpace: () -> Void = {}
 
     static func bars(chart: Chart, song: Song, pending: Set<Int>, trouble: Set<Int>, differs: Set<Int> = []) -> [Bar] {
         let bpb = song.beatsPerBar
@@ -46,6 +48,7 @@ struct NotationView: NSViewRepresentable {
         let cfg = WKWebViewConfiguration()
         cfg.userContentController.add(context.coordinator, name: "bar")
         cfg.userContentController.add(context.coordinator, name: "ready")
+        cfg.userContentController.add(context.coordinator, name: "space")
         let web = WKWebView(frame: .zero, configuration: cfg)
         web.setValue(false, forKey: "drawsBackground")
         if let url = Bundle.main.resourceURL?.appending(path: "notation/notation.html") ?? Self.devURL {
@@ -108,6 +111,7 @@ struct NotationView: NSViewRepresentable {
             MainActor.assumeIsolated {
                 if m.name == "ready" { ready = true; lastJSON = ""; push() }
                 if m.name == "bar", let b = m.body as? Int { parent.onSelect(b) }
+                if m.name == "space" { parent.onSpace() }
             }
         }
 
