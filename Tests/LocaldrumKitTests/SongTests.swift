@@ -257,3 +257,20 @@ func songTake(bars: Int = 8, offset: Double = 10, jitterMs: Double = 2, skipKick
     #expect(median(aligned) < 8)
     try? FileManager.default.removeItem(at: root)
 }
+
+@Test func globalLagFindsAQuarterSecondDelay() throws {
+    let root = FileManager.default.temporaryDirectory.appending(path: "ld-lag-\(UUID().uuidString)")
+    let folder = try #require(try SongLibrary.ingest(songTake(bars: 16), name: "t1", root: root))
+    try SongLibrary.chartFromTake(songTake(bars: 16), name: "t1", in: folder)
+    let song = try folder.song(), chart = try #require(folder.currentChart())
+    // the whole take 250 ms late — more than two sixteenths at this tempo, so a grid alone can't see it
+    var t = songTake(bars: 16, jitterMs: 6, seed: 5)
+    t.hits = t.hits.map { var h = $0; h.t += 0.25; return h }
+    let ref = TakeCorrection.reference(audio: nil, chart: chart, grid: song.grid)
+    let lag = TakeCorrection.globalLag(TakeCorrection.songHits(t), reference: ref)
+    #expect(abs(lag - 0.25) < 0.01)
+    let (notes, report) = try #require(TakeCorrection.notes(t, song: song, chart: chart, reference: ref))
+    #expect(abs(report.shiftMs - 250) < 10)
+    #expect(Set(notes.map(\.key)) == Set(chart.notes.filter { $0.pos >= notes.first!.pos - 1e-6 && $0.pos <= notes.last!.pos + 1e-6 }.map(\.key)))
+    try? FileManager.default.removeItem(at: root)
+}

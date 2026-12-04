@@ -175,12 +175,15 @@ public enum Proposals {
     /// (you stopped), the same as the chart, or played unsteadily (median distance to the grid above `maxSpreadMs`:
     /// a guess, not a pattern).
     public static func fromTake(_ take: Take, name: String, song: Song, chart: Chart?, book: ProposalBook,
+                                reference: [(t: Double, lane: Lane)] = [],
                                 maxSpreadMs: Double = 35) -> (proposals: [BarProposal], skipped: [Int: Skip]) {
         guard let ref = take.song, let grid = song.grid else { return ([], [:]) }
         let bpb = song.beatsPerBar
         // the take as meant: latency and lean removed, matched to the chart, snapped, cleaned (TakeCorrection)
-        let notes = TakeCorrection.notes(take, song: song, chart: chart)?.notes ?? Quantizer.notes(from: take.hits, song: ref, grid: grid)
-        let lean = TakeCorrection.lean(TakeCorrection.clean(TakeCorrection.songHits(take)).kept, grid: grid)
+        let notes = TakeCorrection.notes(take, song: song, chart: chart, reference: reference)?.notes
+            ?? Quantizer.notes(from: take.hits, song: ref, grid: grid)
+        let lag = TakeCorrection.globalLag(TakeCorrection.songHits(take), reference: reference)
+        let lean = lag + TakeCorrection.lean(TakeCorrection.clean(TakeCorrection.songHits(take, lag: lag)).kept, grid: grid)
         var out: [BarProposal] = []
         var skipped: [Int: Skip] = [:]
         for bar in ChartCompare.coveredBars(ref, grid: grid, beatsPerBar: bpb) {

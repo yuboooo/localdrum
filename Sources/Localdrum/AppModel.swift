@@ -523,6 +523,12 @@ final class AppModel {
     private func saveSongTake(_ take: Take) {
         let folder = TakeStore.newFolder(at: take.createdAt)
         guard !take.hits.isEmpty, (try? folder.save(take)) != nil else { return }
+        // learn the delay the system doesn't report: how late this take was against the song's own drums
+        if let ref = take.song, let sf = songFolder(id: ref.id), let s = try? sf.song() {
+            let lag = TakeCorrection.globalLag(TakeCorrection.songHits(take),
+                                               reference: TakeCorrection.reference(audio: sf.audioChart()?.notes, chart: sf.currentChart(), grid: s.grid))
+            if abs(lag) > 0.02 { settings.playerDelayMs = max(0, min(600, settings.playerDelayMs + lag * 1000)).rounded() }
+        }
         lastSong = try? SongLibrary.ingest(take, name: folder.url.lastPathComponent)
         lastSongTake = folder
         refreshTakes()
@@ -536,8 +542,9 @@ final class AppModel {
     /// take folder; shown in Finder.
     func exportVersion(_ folder: TakeFolder, tightened: Bool) {
         guard let take = try? folder.load(), let ref = take.song, let sf = songFolder(id: ref.id), let song = try? sf.song() else { return }
-        let hits = TakeCorrection.tightened(take, song: song, chart: sf.currentChart(), amount: tightened ? 0.5 : 0)
-        let drums = folder.url.appending(path: tightened ? "my-drums-tight.caf" : "my-drums-aligned.caf")
+        let lagRef = TakeCorrection.reference(audio: sf.audioChart()?.notes, chart: sf.currentChart(), grid: song.grid)
+        let hits = TakeCorrection.tightened(take, song: song, chart: sf.currentChart(), amount: tightened ? 0.5 : 0, reference: lagRef)
+        let drums = folder.url.appending(path: tightened ? "my-drums-tight-v2.caf" : "my-drums-aligned-v2.caf")
         if !FileManager.default.fileExists(atPath: drums.path) {
             guard ChartRenderer.render(hits.map { ($0.t, $0.piece, $0.velocity) }, duration: song.duration, to: drums) != nil else { return }
         }

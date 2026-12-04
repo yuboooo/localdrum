@@ -110,8 +110,9 @@ final class ChartPlayer {
     /// A hit from the kit while recording (host time as struck).
     func recordHit(host: Double, note: Int, velocity: Int, piece: DrumPiece) {
         guard isRecording else { return }
-        // you play to what you hear, which is the Mac's output: that late
-        let t = host - (model?.audio.outputLatency ?? 0) - takeStartHost
+        // you play to what you hear, which is the Mac's output: that late (plus what the system doesn't report,
+        // learned from earlier takes)
+        let t = host - (model?.audio.outputLatency ?? 0) - (model?.settings.playerDelayMs ?? 0) / 1000 - takeStartHost
         takeHits.append(Hit(t: t, note: note, velocity: velocity, piece: piece))
     }
 
@@ -141,8 +142,9 @@ final class ChartPlayer {
         guard let song, let ref = take.song else { return }
         // aligned: your drift against the song taken out, your feel kept; tightened: also halfway to the beat
         let guide = self.folder?.currentChart() ?? chart
-        let hits = TakeCorrection.tightened(take, song: song, chart: guide, amount: tightened ? 0.5 : 0)
-        let url = folder.url.appending(path: tightened ? "my-drums-tight.caf" : "my-drums-aligned.caf")
+        let lagRef = TakeCorrection.reference(audio: self.folder?.audioChart()?.notes, chart: guide, grid: song.grid)
+        let hits = TakeCorrection.tightened(take, song: song, chart: guide, amount: tightened ? 0.5 : 0, reference: lagRef)
+        let url = folder.url.appending(path: tightened ? "my-drums-tight-v2.caf" : "my-drums-aligned-v2.caf")
         if !FileManager.default.fileExists(atPath: url.path) {
             guard ChartRenderer.render(hits.map { ($0.t, $0.piece, $0.velocity) }, duration: song.duration, to: url) != nil else { return }
         }

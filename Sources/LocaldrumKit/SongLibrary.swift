@@ -121,11 +121,13 @@ public enum SongLibrary {
         guard song.grid != nil else { return }
         var book = folder.myProposals()
         guard !book.processedTakes.contains(name) else { return }
+        let reference = TakeCorrection.reference(audio: folder.audioChart()?.notes, chart: folder.currentChart(), grid: song.grid)
         if let mine = folder.currentMyChart() {
-            let (props, _) = Proposals.fromTake(take, name: name, song: song, chart: mine, book: book)
+            let (props, _) = Proposals.fromTake(take, name: name, song: song, chart: mine, book: book, reference: reference)
             Proposals.merge(props, take: name, into: &book)
         } else {
-            guard let (notes, _) = TakeCorrection.notes(take, song: song, chart: folder.currentChart()), !notes.isEmpty else { return }
+            guard let (notes, _) = TakeCorrection.notes(take, song: song, chart: folder.currentChart(), reference: reference),
+                  !notes.isEmpty else { return }
             let chart = Chart(version: 1, parent: nil, message: "From your take \(name)", notes: notes)
             try FileManager.default.createDirectory(at: folder.myChartsDir, withIntermediateDirectories: true)
             try encoder.encode(chart).write(to: folder.myChartFile(1), options: .atomic)

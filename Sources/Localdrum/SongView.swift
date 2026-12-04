@@ -377,7 +377,8 @@ struct SongView: View {
     // MARK: takes
 
     private func lastTakeBanner(_ d: SongData, _ f: TakeFolder, _ t: Take) -> some View {
-        let report = TakeCorrection.notes(t, song: d.song, chart: d.isDraft ? nil : d.songChart)?.report
+        let report = TakeCorrection.notes(t, song: d.song, chart: d.isDraft ? nil : d.songChart,
+                                          reference: TakeCorrection.reference(audio: d.audio?.notes, chart: d.songChart, grid: d.song.grid))?.report
         let name = f.url.lastPathComponent
         let pending = folder.myProposals().pending.filter { $0.takes.contains(name) }.count
         let started = folder.myChart(1)?.message.contains(name) == true && (d.myChart?.version ?? 0) <= 1
