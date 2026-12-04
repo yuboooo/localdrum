@@ -20,7 +20,10 @@ public enum TakeCorrection {
         public var dropped: Int
         public var summary: String {
             var parts: [String] = []
-            if abs(shiftMs) >= 2 { parts.append("moved \(Int(abs(shiftMs).rounded())) ms \(shiftMs > 0 ? "earlier" : "later")") }
+            if abs(shiftMs) >= 2 {
+                parts.append("moved \(Int(abs(shiftMs).rounded())) ms \(shiftMs > 0 ? "earlier" : "later")"
+                             + (abs(shiftMs) > 80 ? " (mostly the headphones' delay)" : ""))
+            }
             if toChart > 0 { parts.append("\(toChart) matched to the chart") }
             if toGrid > 0 { parts.append("\(toGrid) snapped to the beat") }
             if dropped > 0 { parts.append("\(dropped) double hits dropped") }
@@ -35,9 +38,55 @@ public enum TakeCorrection {
         public var velocity: Int
     }
 
-    public static func songHits(_ take: Take) -> [SongHit] {
+    public static func songHits(_ take: Take, lag: Double = 0) -> [SongHit] {
         guard let ref = take.song else { return [] }
-        return take.hits.compactMap { h in ref.songTime(h.t).map { SongHit(t: $0, piece: h.piece, velocity: h.velocity) } }
+        return take.hits.compactMap { h in ref.songTime(h.t).map { SongHit(t: $0 - lag, piece: h.piece, velocity: h.velocity) } }
+    }
+
+    /// How late the whole take is against the song (s): the shift that lines the take's hits up best with the song's
+    /// own drums (or the chart), searched over ±`range` by cross-correlation — kick and snare weigh most, since their
+    /// patterns aren't periodic at the sixteenth (a lag of one sixteenth would look perfect on a grid). Catches the
+    /// part of the output delay the system doesn't report (Bluetooth headphones: often 150–300 ms).
+    public static func globalLag(_ hits: [SongHit], reference: [(t: Double, lane: Lane)], range: Double = 0.5) -> Double {
+        guard hits.count >= 16, reference.count >= 16 else { return 0 }
+        var byLane: [Lane: [Double]] = [:]
+        for r in reference { byLane[r.lane, default: []].append(r.t) }
+        for k in byLane.keys { byLane[k]!.sort() }
+        func weight(_ l: Lane) -> Double {
+            switch l { case .kick, .snare: 1; case .floorTom, .tom1, .tom2: 0.6; case .crash, .ride: 0.5; case .hihat: 0.3; case .other: 0 }
+        }
+        func score(_ lag: Double) -> Double {
+            var s = 0.0
+            for h in hits {
+                let w = weight(h.piece.lane)
+                guard w > 0, let r = byLane[h.piece.lane], !r.isEmpty else { continue }
+                let x = h.t - lag
+                let i = r.partitionPoint { $0 < x }
+                var d = Double.infinity
+                if i < r.count { d = min(d, abs(r[i] - x)) }
+                if i > 0 { d = min(d, abs(r[i - 1] - x)) }
+                s += w * exp(-0.5 * pow(d / 0.02, 2))
+            }
+            return s
+        }
+        var best = 0.0, bestS = -1.0
+        for k in stride(from: -range, through: range, by: 0.005) {
+            let v = score(k)
+            if v > bestS { bestS = v; best = k }
+        }
+        for k in stride(from: best - 0.005, through: best + 0.005, by: 0.001) {
+            let v = score(k)
+            if v > bestS { bestS = v; best = k }
+        }
+        // only trust it if it is clearly better than no shift at all
+        return bestS > score(0) * 1.15 ? best : 0
+    }
+
+    /// The reference for `globalLag`: the song's own drums as heard in its audio, else the chart.
+    public static func reference(audio: [AudioNote]?, chart: Chart?, grid: Grid?) -> [(t: Double, lane: Lane)] {
+        if let a = audio, a.count > 32 { return a.filter { $0.confidence >= 0.3 }.map { ($0.t, $0.piece.lane) } }
+        guard let chart, let grid else { return [] }
+        return chart.notes.map { (grid.time(atPosition: $0.pos), $0.piece.lane) }
     }
 
     /// 1. double triggers and brushes
@@ -90,18 +139,21 @@ public enum TakeCorrection {
         let ts = hits.map(\.t)
         return hits.indices.map { i in
             let lo = ts.partitionPoint { $0 < ts[i] - window }, hi = ts.partitionPoint { $0 <= ts[i] + window }
-            let near = dev[lo..<hi].filter { abs($0) < 0.15 }.sorted()
-            return near.count >= 4 ? near[near.count / 2] : 0
+            let near = dev[lo..<hi].filter { abs($0) < 0.06 }.sorted()
+            return near.count >= 4 ? max(-0.04, min(0.04, near[near.count / 2])) : 0
         }
     }
 
-    /// Chart notes for a take, corrected as described above.
-    public static func notes(_ take: Take, song: Song, chart: Chart?) -> (notes: [ChartNote], report: Report)? {
+    /// Chart notes for a take, corrected as described above. `reference`: the song's own drums (see `reference(…)`),
+    /// to find how late the whole take is.
+    public static func notes(_ take: Take, song: Song, chart: Chart?, reference: [(t: Double, lane: Lane)] = [])
+        -> (notes: [ChartNote], report: Report)? {
         guard let grid = song.grid else { return nil }
-        let (hits, dropped) = clean(songHits(take))
+        let lag = globalLag(songHits(take), reference: reference)
+        let (hits, dropped) = clean(songHits(take, lag: lag))
         let shift = lean(hits, grid: grid)
         let local = drift(hits, grid: grid, chart: chart)
-        var report = Report(shiftMs: shift * 1000, toChart: 0, toGrid: 0, dropped: dropped)
+        var report = Report(shiftMs: (lag + shift) * 1000, toChart: 0, toGrid: 0, dropped: dropped)
         let chartNotes = (chart?.notes ?? []).map { ($0, grid.time(atPosition: $0.pos)) }.sorted { $0.1 < $1.1 }
         var best: [String: ChartNote] = [:]
         for (k, h) in hits.enumerated() {
@@ -134,9 +186,11 @@ public enum TakeCorrection {
 
     /// The take's hits in song time for "my version": the slow drift against the song removed (aligned), and each
     /// hit pulled toward where it was meant by `amount` (0 = aligned, your feel kept; 1 = exactly on the chart / grid).
-    public static func tightened(_ take: Take, song: Song, chart: Chart?, amount: Double) -> [SongHit] {
-        guard let grid = song.grid else { return songHits(take) }
-        let (hits, _) = clean(songHits(take))
+    public static func tightened(_ take: Take, song: Song, chart: Chart?, amount: Double,
+                                 reference: [(t: Double, lane: Lane)] = []) -> [SongHit] {
+        let lag = globalLag(songHits(take), reference: reference)
+        guard let grid = song.grid else { return songHits(take, lag: lag) }
+        let (hits, _) = clean(songHits(take, lag: lag))
         let local = drift(hits, grid: grid, chart: chart)
         let aligned = zip(hits, local).map { h, d -> SongHit in var m = h; m.t = h.t - d; return m }
         guard amount > 0 else { return aligned }

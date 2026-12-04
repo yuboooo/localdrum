@@ -14,6 +14,8 @@ public struct Settings: Codable, Sendable, Equatable {
     public var outputLatencyMs = 0.0
     /// how much later you hear the music app than it reports its position (output buffering)
     public var songDelayMs = 0.0
+    /// output delay the system doesn't report (Bluetooth headphones), learned from takes recorded in the song player
+    public var playerDelayMs = 0.0
     /// start making a song's chart by itself when you play along with a song that has none
     public var autoChart = true
     /// keep each song's recording (song folder › recording.m4a) for practice and re-charting
@@ -51,6 +53,7 @@ public struct Settings: Codable, Sendable, Equatable {
         inputLatencyMs = (try? c.decodeIfPresent(Double.self, forKey: .inputLatencyMs)) ?? d.inputLatencyMs
         outputLatencyMs = (try? c.decodeIfPresent(Double.self, forKey: .outputLatencyMs)) ?? d.outputLatencyMs
         songDelayMs = (try? c.decodeIfPresent(Double.self, forKey: .songDelayMs)) ?? d.songDelayMs
+        playerDelayMs = (try? c.decodeIfPresent(Double.self, forKey: .playerDelayMs)) ?? d.playerDelayMs
         autoChart = (try? c.decodeIfPresent(Bool.self, forKey: .autoChart)) ?? d.autoChart
         keepRecordings = (try? c.decodeIfPresent(Bool.self, forKey: .keepRecordings)) ?? d.keepRecordings
         strictness = (try? c.decodeIfPresent(Strictness.self, forKey: .strictness)) ?? d.strictness
