@@ -17,6 +17,29 @@ final class KitSampler: @unchecked Sendable {
 
     static let shared: KitSampler? = installedKit.flatMap { try? KitSampler(sfz: $0) }
 
+    /// The kit's key for each drum. Its keymap isn't General MIDI everywhere: 37 is a stick-on-stick click (GM's
+    /// side stick), 40 the rimshot, and it has two toms (high 48/50, low 41/43 — 45 and 47 are rimshot and cross-stick).
+    static func note(for piece: DrumPiece) -> Int {
+        switch piece {
+        case .kick: 36
+        case .snare: 38
+        case .snareRim: 40
+        case .tom1: 48
+        case .tom2: 50
+        case .tom3: 41
+        case .tom4: 43
+        case .hihatClosed: 42
+        case .hihatOpen: 46
+        case .hihatPedal: 44
+        case .crash: 49
+        case .crash2: 57
+        case .splash: 55
+        case .ride: 51
+        case .rideBell: 53
+        default: KitMap.generalMIDI.notes(for: piece).first ?? 38
+        }
+    }
+
     let sfz: SFZ
     let rate = 44_100.0
     private var cache: [URL: (l: [Float], r: [Float])] = [:]
@@ -64,7 +87,7 @@ final class KitSampler: @unchecked Sendable {
     func render(_ hits: [(t: Double, note: Int, velocity: Int)], duration: Double, to url: URL) -> URL? {
         let frames = Int((duration + 3) * rate)
         var L = [Float](repeating: 0, count: frames), R = [Float](repeating: 0, count: frames)
-        // the kick gets its own channel (EQ and a beater click, as on a produced kit), mixed in before the drum bus
+        // the kick gets its own channel (EQ and a sub layer, as on a produced kit), mixed in before the drum bus
         var KL = [Float](repeating: 0, count: frames), KR = [Float](repeating: 0, count: frames)
         var counters: [Int: Int] = [:]
         // sounding voices that a later hit may cut (off_by)
@@ -109,12 +132,11 @@ final class KitSampler: @unchecked Sendable {
                 if let ob = reg.offBy { chokeable.append((ob, at, at + n, s.l, s.r, g)) }
             }
             if isKick, !loaded.isEmpty {
-                Self.addClick(&KL, &KR, at: start, velocity: h.velocity, rate: rate)
                 Self.addSub(&KL, &KR, at: start, velocity: h.velocity, rate: rate)
             }
             chokeable.removeAll { $0.end <= start }
         }
-        // the kick channel: sub weight, less box, the beater's attack — then into the kit
+        // the kick channel: sub weight, less box, more attack — then into the kit
         Self.process(&KL, &KR, rate: rate, eq: Self.kickEQ, compress: false)
         vDSP_vadd(L, 1, KL, 1, &L, 1, vDSP_Length(frames))
         vDSP_vadd(R, 1, KR, 1, &R, 1, vDSP_Length(frames))
@@ -150,7 +172,7 @@ final class KitSampler: @unchecked Sendable {
     static let busEQ = [Band(type: .lowShelf, hz: 70, dB: 3), Band(type: .parametric, hz: 400, dB: -2, octaves: 1.2),
                         Band(type: .highShelf, hz: 9000, dB: 2)]
     /// kick channel: +4 dB at 50 Hz, −3 dB of the boom at 120 Hz that bass guitars sit on, −4 dB of box at
-    /// 350 Hz, +6 dB of beater at 3.5 kHz
+    /// 350 Hz, +6 dB of what beater attack there is at 3.5 kHz
     static let kickEQ = [Band(type: .parametric, hz: 50, dB: 4, octaves: 1.2), Band(type: .parametric, hz: 120, dB: -3, octaves: 0.8),
                          Band(type: .parametric, hz: 350, dB: -4, octaves: 1.2), Band(type: .parametric, hz: 3500, dB: 6, octaves: 1.5)]
 
@@ -174,22 +196,6 @@ final class KitSampler: @unchecked Sendable {
             phase += 2 * .pi * hz / Float(rate)
             let env = min(1, t / 0.002) * exp(-t / 0.07)
             let s = sin(phase) * env * level
-            L[at + i] += s; R[at + i] += s
-        }
-    }
-
-    /// The beater's click a close kick mic would catch (these samples have almost none above 2 kHz, so a kick
-    /// disappears under bass and guitars): a few milliseconds of a 3 kHz tone and noise, louder for harder hits.
-    static func addClick(_ L: inout [Float], _ R: inout [Float], at: Int, velocity: Int, rate: Double) {
-        let n = Int(0.012 * rate)
-        let v = Float(max(1, min(127, velocity))) / 127
-        let level = 0.3 * v * v
-        var seed = UInt32(truncatingIfNeeded: at &* 2654435761)
-        for i in 0..<n where at + i < L.count {
-            let t = Float(i) / Float(rate)
-            seed = seed &* 1664525 &+ 1013904223
-            let noise = Float(Int32(bitPattern: seed)) / Float(Int32.max)
-            let s = (0.7 * sin(2 * .pi * 3000 * t) + 0.3 * noise) * exp(-t / 0.0025) * level
             L[at + i] += s; R[at + i] += s
         }
     }

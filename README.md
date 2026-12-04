@@ -165,8 +165,8 @@ localdrum path                          where takes and settings live
   (Versilian Studios, CC0), the full program: every velocity layer and round robin with the kit's own velocity
   curves, all its mics (kick, snare, overheads, room) at the author's levels, the hi-hat opened and closed by its
   pedal and choked, each hit lined up on its attack. The kick gets its own channel, as on a produced record: the
-  samples have little below 60 Hz and almost no beater attack, so it is EQ'd (less boom and box) and layered with
-  a short sub sine and a beater click — otherwise it vanishes under the bass. Then a drum bus (low shelf, a
+  samples have little below 60 Hz, so it is EQ'd (less boom and box, more attack) and layered with a short sub
+  sine — otherwise it vanishes under the bass. Drums play on the kit's own keys (its rimshot, its two toms). Then a drum bus (low shelf, a
   400 Hz dip, air, glue compression). A one-time download of about
   1.2 GB (**Settings › Sound › Drum sound**, or `scripts/install-drumkit.sh`); without it, the Mac's basic drum
   sounds. localdrum reads the kit's SFZ files itself (`SFZ.swift`, `KitSampler.swift`).
