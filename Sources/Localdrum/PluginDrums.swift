@@ -1,5 +1,5 @@
 import Accelerate
-import AVFoundation
+@preconcurrency import AVFoundation
 import AudioToolbox
 import AppKit
 import CoreAudioKit
@@ -233,31 +233,33 @@ import LocaldrumKit
         if let window { window.makeKeyAndOrderFront(nil); return }
         guard let u = unit else { return }
         u.auAudioUnit.requestViewController { [weak self] vc in
+            nonisolated(unsafe) let vc = vc                 // AppKit hands it over on the main thread; only used there
+            Task { @MainActor in self?.showWindow(vc) }
+        }
+    }
+
+    private func showWindow(_ vc: NSViewController?) {
+        guard window == nil, let u = unit else { return }
+        let content: NSViewController
+        if let vc { content = vc } else {                   // no view of its own: a generic one of its parameters
+            let c = NSViewController()
+            c.view = AUGenericView(audioUnit: u.audioUnit)
+            content = c
+        }
+        let w = NSWindow(contentViewController: content)
+        w.title = ref?.name ?? "Drum sound"
+        w.isReleasedWhenClosed = false
+        NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: w, queue: .main) { [weak self] _ in
             Task { @MainActor in
                 guard let self else { return }
-                let content: NSViewController
-                if let vc { content = vc } else {
-                    let v = AUGenericView(audioUnit: u.audioUnit)
-                    let c = NSViewController()
-                    c.view = v
-                    content = c
-                }
-                let w = NSWindow(contentViewController: content)
-                w.title = self.ref?.name ?? "Drum sound"
-                w.isReleasedWhenClosed = false
-                NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: w, queue: .main) { [weak self] _ in
-                    Task { @MainActor in
-                        guard let self else { return }
-                        self.saveState()
-                        self.updateTag()
-                        self.window = nil
-                        if let r = self.ref { await self.waitForSound(r) }      // a kit may have been chosen just now
-                        self.onChange?()
-                    }
-                }
-                self.window = w
-                w.makeKeyAndOrderFront(nil)
+                self.saveState()
+                self.updateTag()
+                self.window = nil
+                if let r = self.ref { await self.waitForSound(r) }      // a kit may have been chosen just now
+                self.onChange?()
             }
         }
+        window = w
+        w.makeKeyAndOrderFront(nil)
     }
 }
