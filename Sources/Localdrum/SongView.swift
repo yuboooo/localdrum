@@ -427,11 +427,9 @@ struct SongView: View {
                     Spacer()
                     Button { model.chartPlayer.listen(to: f, take: t, tightened: false) } label: { Label("Listen", systemImage: "play.fill") }
                         .help("Your drums with the song's music — kept in step with the song (your drift taken out), your feel kept")
-                    Button { model.chartPlayer.listen(to: f, take: t, tightened: true) } label: { Label("Tightened", systemImage: "wand.and.stars") }
-                        .help("Your drums, nudged halfway to the beat (your overall lean removed), with the song's music")
                     Menu {
-                        Button("In Step, Your Feel") { model.exportVersion(f, tightened: false) }
-                        Button("Tightened") { model.exportVersion(f, tightened: true) }
+                        Button("As I Played It (in step with the song)") { model.exportVersion(f, tightened: false) }
+                        Button("A Little Tighter (nudged halfway to the beat)") { model.exportVersion(f, tightened: true) }
                     } label: { Label("Export", systemImage: "square.and.arrow.up") }
                         .fixedSize()
                         .help("Save your version (the song's music + your drums) as an audio file")

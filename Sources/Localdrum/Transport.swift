@@ -75,37 +75,6 @@ struct Transport: View {
                     .menuStyle(.button)
                     .fixedSize()
                     .help("Speed — the song keeps its pitch")
-                Menu {
-                    Picker("Music", selection: $player.music) {
-                        ForEach(ChartPlayer.Music.allCases) { m in
-                            Text(m.name).tag(m).disabled(m == .drumless && !folder.hasStems)
-                        }
-                    }
-                    .pickerStyle(.inline)
-                } label: { Label(p.music.name, systemImage: "music.note") }
-                    .menuStyle(.button)
-                    .fixedSize()
-                    .help(folder.hasStems ? "The music you hear" : "The music you hear (\"without drums\" once the song has been split)")
-                Menu {
-                    Button { p.drums = .off } label: { check(p.drums == .off, "No drums") }
-                    Button { p.drums = .chart } label: { check(p.drums == .chart, line == .mine ? "My chart" : "The song's chart") }
-                    let takes = SongLibrary.takes(forSongID: song.id)
-                    if !takes.isEmpty {
-                        Section("Your takes") {
-                            ForEach(takes, id: \.0) { f, t in
-                                Button { p.useTake(f, take: t, tightened: false) } label: {
-                                    check(p.drums == .take && p.mine?.folder == f && p.mine?.tightened == false, Format.date(t.createdAt))
-                                }
-                                Button { p.useTake(f, take: t, tightened: true) } label: {
-                                    check(p.drums == .take && p.mine?.folder == f && p.mine?.tightened == true, Format.date(t.createdAt) + " — tightened")
-                                }
-                            }
-                        }
-                    }
-                } label: { Label(drumsLabel(p), systemImage: "circle.grid.2x2") }
-                    .menuStyle(.button)
-                    .fixedSize()
-                    .help("The drums on top: none, the chart, or one of your takes (kept in step with the song)")
                 Button { showMix.toggle() } label: { Image(systemName: "slider.vertical.3") }
                     .help("Levels")
                     .popover(isPresented: $showMix) { MixPopover(folder: folder) }
@@ -125,6 +94,7 @@ struct Transport: View {
             }
             Scrubber(song: song, chart: chart, peaks: peaks)
                 .frame(height: 64)
+            TrackStrip(song: song, folder: folder, line: line)
         }
         .padding(12)
         .background(.background.secondary, in: RoundedRectangle(cornerRadius: 14))
@@ -137,18 +107,6 @@ struct Transport: View {
         .task(id: song.id) { peaks = await Self.waveform(folder.recordingFile, bins: 1600) }
         .onKeyPress(.leftArrow) { step(-1); return .handled }
         .onKeyPress(.rightArrow) { step(1); return .handled }
-    }
-
-    private func check(_ on: Bool, _ title: String) -> some View {
-        Label(title, systemImage: on ? "checkmark" : "")
-    }
-
-    private func drumsLabel(_ p: ChartPlayer) -> String {
-        switch p.drums {
-        case .off: "No drums"
-        case .chart: line == .mine ? "My chart" : "Chart"
-        case .take: p.mine.map { "My take" + ($0.tightened ? " (tight)" : "") } ?? "My take"
-        }
     }
 
     private func step(_ bars: Int) {
@@ -301,29 +259,77 @@ struct Scrubber: View {
     }
 }
 
+/// The four tracks you can hear, each a clear on/off — like a stem player.
+struct TrackStrip: View {
+    @Environment(AppModel.self) private var model
+    let song: Song
+    let folder: SongFolder
+    let line: SongLibrary.Line
+
+    var body: some View {
+        @Bindable var p = model.chartPlayer!
+        let split = folder.hasStems
+        let takes = SongLibrary.takes(forSongID: song.id)
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                chip(split ? "Music without drums" : "The song", "music.note", "From the recording", $p.musicOn)
+                if split { chip("The song's drums", "waveform", "Separated from the recording", $p.songDrumsOn) }
+                chip(line == .mine ? "My chart" : "Song's chart", "music.note.list", "The notation, played by the kit", $p.chartOn)
+                HStack(spacing: 0) {
+                    chip(p.mine.map { "My take · \($0.name)" } ?? "My take", "person.wave.2",
+                         "What you played, in step with the song, played by the kit", Binding(get: { p.takeOn }, set: { on in
+                             if on, p.mine == nil, let (f, t) = takes.first { p.useTake(f, take: t, tightened: false) } else { p.takeOn = on }
+                         }))
+                        .disabled(takes.isEmpty)
+                    Menu {
+                        ForEach(takes, id: \.0) { f, t in
+                            Button(Format.date(t.createdAt)) { p.useTake(f, take: t, tightened: false) }
+                        }
+                    } label: { Image(systemName: "chevron.down") }
+                        .menuStyle(.borderlessButton)
+                        .fixedSize()
+                        .disabled(takes.isEmpty)
+                        .help("Choose which take")
+                }
+                Spacer()
+            }
+            Text(takes.isEmpty && !split ? p.hearing : p.hearing + (split ? "" : " · “Without drums” becomes available once the song is split"))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    private func chip(_ title: String, _ icon: String, _ help: String, _ on: Binding<Bool>) -> some View {
+        Toggle(isOn: on) { Label(title, systemImage: icon).lineLimit(1) }
+            .toggleStyle(.button)
+            .buttonStyle(.bordered)
+            .tint(on.wrappedValue ? .accentColor : .secondary)
+            .help(help)
+    }
+}
+
 struct MixPopover: View {
     @Environment(AppModel.self) private var model
     let folder: SongFolder
 
     var body: some View {
         @Bindable var p = model.chartPlayer!
+        let split = folder.hasStems
         VStack(alignment: .leading, spacing: 12) {
             Text("Levels").font(.headline)
-            VStack(alignment: .leading, spacing: 2) {
-                Label("Music — \(p.music.name.lowercased())", systemImage: "music.note").font(.callout)
-                Slider(value: $p.musicLevel, in: 0...1)
-            }
-            VStack(alignment: .leading, spacing: 2) {
-                Label("Drums on top", systemImage: "circle.grid.2x2").font(.callout)
-                Slider(value: $p.drumsLevel, in: 0...1)
-            }
-            if !folder.hasStems {
-                Text(model.chartMaker.separating != nil ? "Separating the song into music and drums…"
-                     : "Without drums becomes available once the song has been split.")
-                    .font(.caption).foregroundStyle(.secondary)
-            }
+            slider(split ? "Music without drums" : "The song", "music.note", $p.musicLevel)
+            if split { slider("The song's drums", "waveform", $p.songDrumsLevel) }
+            slider("The chart", "music.note.list", $p.chartLevel)
+            slider("My take", "person.wave.2", $p.takeLevel)
         }
         .padding(16)
         .frame(width: 280)
+    }
+
+    private func slider(_ title: String, _ icon: String, _ v: Binding<Float>) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Label(title, systemImage: icon).font(.callout)
+            Slider(value: v, in: 0...1)
+        }
     }
 }
