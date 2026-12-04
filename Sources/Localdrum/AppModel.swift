@@ -544,7 +544,7 @@ final class AppModel {
         guard let take = try? folder.load(), let ref = take.song, let sf = songFolder(id: ref.id), let song = try? sf.song() else { return }
         let lagRef = TakeCorrection.reference(audio: sf.audioChart()?.notes, chart: sf.currentChart(), grid: song.grid)
         let hits = TakeCorrection.tightened(take, song: song, chart: sf.currentChart(), amount: tightened ? 0.5 : 0, reference: lagRef)
-        let drums = folder.url.appending(path: tightened ? "my-drums-tight-v2.caf" : "my-drums-aligned-v2.caf")
+        let drums = folder.url.appending(path: tightened ? "my-drums-tight-v2-\(ChartRenderer.soundTag).caf" : "my-drums-aligned-v2-\(ChartRenderer.soundTag).caf")
         if !FileManager.default.fileExists(atPath: drums.path) {
             guard ChartRenderer.render(hits.map { ($0.t, $0.piece, $0.velocity) }, duration: song.duration, to: drums) != nil else { return }
         }

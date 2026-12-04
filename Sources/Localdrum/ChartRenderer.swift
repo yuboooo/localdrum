@@ -7,7 +7,7 @@ import LocaldrumKit
 /// (`chart-v001.caf`; derived — safe to delete).
 enum ChartRenderer {
     static func file(for chart: Chart, in folder: SongFolder, mine: Bool = false) -> URL {
-        folder.url.appending(path: String(format: mine ? "mychart-v%03d.caf" : "chart-v%03d.caf", chart.version))
+        folder.url.appending(path: String(format: mine ? "mychart-v%03d-%@.caf" : "chart-v%03d-%@.caf", chart.version, soundTag))
     }
 
     /// The rendered chart (rendering it first if needed). Drafts (version 0) are rendered to a temporary file.
@@ -20,8 +20,22 @@ enum ChartRenderer {
         return render(events, duration: song.duration, to: url)
     }
 
-    /// Hits (song seconds, drum, velocity) → audio file with the Mac's General MIDI kit.
+    /// Which sound renders: the installed multi-sampled kit, else the Mac's General MIDI kit.
+    static var soundName: String { KitSampler.shared != nil ? KitSampler.kitName : "Mac drum sounds" }
+    /// a tag in cache file names, so a newly installed kit re-renders
+    static var soundTag: String { KitSampler.shared != nil ? "vd" : "gm" }
+
+    /// Hits (song seconds, drum, velocity) → audio file — with the installed kit if there is one.
     static func render(_ hits: [(Double, DrumPiece, Int)], duration: Double, to url: URL) -> URL? {
+        if let kit = KitSampler.shared {
+            let ev = hits.map { (t: $0.0, note: KitMap.generalMIDI.notes(for: $0.1).first ?? 38, velocity: $0.2) }
+            return kit.render(ev, duration: duration, to: url)
+        }
+        return renderGM(hits, duration: duration, to: url)
+    }
+
+    /// … with the Mac's General MIDI kit (AVAudioUnitSampler, offline).
+    static func renderGM(_ hits: [(Double, DrumPiece, Int)], duration: Double, to url: URL) -> URL? {
         let sr = 44_100.0
         let events = hits.map { h -> (Double, UInt8, UInt8) in
             let num = KitMap.generalMIDI.notes(for: h.1).first ?? 38                // GM sounds: the Mac's kit is GM

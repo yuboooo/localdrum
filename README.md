@@ -160,6 +160,11 @@ localdrum path                          where takes and settings live
     (semi-adaptive NMF on the drum stem), which is clearly weaker.
   - `ChartCleanup` (Swift) then writes it down like a drummer would: snapped to the song's beat, one hi-hat state
     per slot, two hands and two feet, bars of the same groove made consistent.
+- **Drum sound** — charts and your versions are rendered with a multi-sampled acoustic kit, *Virtuosity Drums*
+  (Versilian Studios, CC0): every velocity layer and round robin, close + overhead mics mixed as the kit's author
+  set them, an open hi-hat cut by the closed one, each hit lined up on its attack. A one-time download of about
+  1.2 GB (**Settings › Sound › Drum sound**, or `scripts/install-drumkit.sh`); without it, the Mac's basic drum
+  sounds. localdrum reads the kit's SFZ files itself (`SFZ.swift`, `KitSampler.swift`).
 - **Kit sounds** (optional) — macOS's built-in General MIDI drum kit through `AVAudioUnitSampler`.
 
 ## Developing

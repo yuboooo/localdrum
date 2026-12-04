@@ -144,7 +144,7 @@ final class ChartPlayer {
         let guide = self.folder?.currentChart() ?? chart
         let lagRef = TakeCorrection.reference(audio: self.folder?.audioChart()?.notes, chart: guide, grid: song.grid)
         let hits = TakeCorrection.tightened(take, song: song, chart: guide, amount: tightened ? 0.5 : 0, reference: lagRef)
-        let url = folder.url.appending(path: tightened ? "my-drums-tight-v2.caf" : "my-drums-aligned-v2.caf")
+        let url = folder.url.appending(path: tightened ? "my-drums-tight-v2-\(ChartRenderer.soundTag).caf" : "my-drums-aligned-v2-\(ChartRenderer.soundTag).caf")
         if !FileManager.default.fileExists(atPath: url.path) {
             guard ChartRenderer.render(hits.map { ($0.t, $0.piece, $0.velocity) }, duration: song.duration, to: url) != nil else { return }
         }
