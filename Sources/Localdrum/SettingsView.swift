@@ -50,6 +50,14 @@ struct SettingsView: View {
                 Text("localdrum records a song while it plays in Spotify and, once it has heard the whole song, makes the drum chart from the recording. Kept recordings (in the song's folder) let you re-chart later and practise with the real song. They stay on this Mac — check your music service's terms.")
                     .font(.callout).foregroundStyle(.secondary)
                 ChartMakerSetupRow()
+                LabeledContent {
+                    TextField("", text: Binding(get: { model.settings.yourName ?? "" },
+                                                set: { model.settings.yourName = $0.isEmpty ? nil : $0 }), prompt: Text("Optional"))
+                        .frame(width: 180)
+                } label: {
+                    Text("Your name")
+                    Text("Printed on charts you export (“Transcribed by …”).")
+                }
             }
 
             Section("Sound") {

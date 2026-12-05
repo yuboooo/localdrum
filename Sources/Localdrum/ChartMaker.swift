@@ -111,7 +111,7 @@ final class ChartMaker {
             guard n > 0 else { return }
             samples.replaceSubrange(start..<(start + n), with: block[0..<n])
             let end = t + Double(n / 2) / rate
-            covered.add(from: max(0, t), to: min(duration, end), notes: [], method: nil)
+            covered.add(from: max(0, t), to: min(duration, end), notes: [], method: nil, seam: 0.02)    // exact: no gap counts
             writeEnd = end
         }
     }
@@ -147,7 +147,7 @@ final class ChartMaker {
         if songID != track.id { stop() }
         songID = track.id
         folder = f
-        if f.currentChart() != nil || phase == .making { return }
+        if (f.currentChart() != nil && !hasPartial(f)) || phase == .making { return }
         // a complete recording already there (e.g. charting failed last time): chart it
         if FileManager.default.fileExists(atPath: f.recordingFile.path), rec == nil {
             makeChart(from: f.recordingFile, folder: f, duration: track.duration)
@@ -157,7 +157,7 @@ final class ChartMaker {
             try tap.start(bundlePrefix: NowPlaying.spotifyBundleID)
             if rec == nil { rec = loadPartial(f, duration: track.duration) ?? Recording(rate: tap.sampleRate, duration: track.duration) }
             phase = track.playing ? .listening : .paused
-            progress = rec?.covered.progress ?? 0
+            progress = min(rec?.covered.progress ?? 0, 0.99)
             ensureWorker()
             askToNotify()
         } catch {
@@ -182,12 +182,17 @@ final class ChartMaker {
             start(track: track)
         }
         guard isListening else { return }
-        guard let track, track.id == songID else { stop(); return }       // another song: stop, keep what we have
+        guard let track, track.id == songID else {
+            // the song played to its end and the app moved on: that end is the song's end
+            if let r = rec, let folder, endedNaturally(r, last: lastReading) { finishRecording(folder); return }
+            stop(); return                                                 // another song: stop, keep what we have
+        }
         let blocks = held + tap.drain()
         held = []
         let prev = lastReading
         lastReading = track
         guard track.playing else {
+            if let r = rec, let folder, endedNaturally(r, last: prev) { finishRecording(folder); return }
             if phase != .paused { phase = .paused; rec?.placePending(); savePartial() }
             rec?.writeEnd = nil
             return
@@ -208,9 +213,94 @@ final class ChartMaker {
             r.feed(b.samples, at: pos)
         }
         rec = r
-        progress = r.covered.progress
+        progress = min(r.covered.progress, 0.99)                        // 100% only when it's really done
         if HostClock.now() - lastSave > 20 { savePartial() }
-        if r.covered.isComplete, let folder { finishRecording(folder) }
+        // done only when the whole song is there, start to end, without a gap
+        if Self.isDone(r, position: track.position(at: HostClock.now())), let folder { finishRecording(folder) }
+    }
+
+    /// The whole song is recorded: no gap anywhere — except that the music app's length can run up to about a second
+    /// past the audio it plays, so once playback has reached the very end, a missing last second doesn't count.
+    static func isDone(_ r: Recording, position: Double?) -> Bool {
+        let gaps = r.covered.gaps()
+        if gaps.isEmpty { return true }
+        guard let position, gaps.count == 1, gaps[0].lowerBound >= r.duration - 1.2, position >= r.duration - 0.3 else { return false }
+        return true
+    }
+
+    /// The song was played up to its end without a gap, and then the app stopped or went on to the next song. The
+    /// app's reported length can run a little past the audio it plays, so what arrived up to there is the whole song.
+    private func endedNaturally(_ r: Recording, last: NowPlaying.Track?) -> Bool {
+        guard let last, last.playing, let we = r.writeEnd else { return false }
+        return last.position(at: HostClock.now()) >= r.duration - 1.5 && we >= r.duration - 2.5 && r.covered.coversWithoutGaps(to: we)
+    }
+
+    func hasPartial(_ f: SongFolder) -> Bool { FileManager.default.fileExists(atPath: partialCoverage(f).path) }
+
+    /// What is missing of a song's unfinished recording (song seconds), or nil when there is none.
+    func missing(_ f: SongFolder) -> [ClosedRange<Double>]? {
+        if songID == (try? f.song().id), let r = rec { return r.covered.gaps() }
+        guard let data = try? Data(contentsOf: partialCoverage(f)), let cov = try? JSONDecoder().decode([[Double]].self, from: data),
+              let d = try? f.song().duration else { return nil }
+        var a = AudioChart(duration: d)
+        a.covered = cov
+        return a.gaps()
+    }
+
+    /// Open a finished recording again to record what it is missing: digital silence at its end (or a stretch of it
+    /// inside, half a second or more) is taken as not recorded. The recording becomes an unfinished one; the old
+    /// file is kept in `_legacy/`. Playing those parts of the song fills them in; then the song is charted again.
+    /// Returns the missing stretches (empty: nothing seems missing — record it again from the start instead).
+    @discardableResult
+    func reopenRecording(_ f: SongFolder, fromScratch: Bool = false) -> [ClosedRange<Double>] {
+        guard let song = try? f.song(), let file = try? AVAudioFile(forReading: f.recordingFile),
+              let buf = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(file.length)),
+              (try? file.read(into: buf)) != nil, let ch = buf.floatChannelData else { return [] }
+        let rate = file.processingFormat.sampleRate
+        var r = Recording(rate: rate, duration: song.duration)
+        let n = min(Int(buf.frameLength), r.samples.count / 2)
+        let right = buf.format.channelCount > 1 ? 1 : 0
+        var ranges: [[Double]] = []
+        if !fromScratch {
+            for i in 0..<n { r.samples[2 * i] = ch[0][i]; r.samples[2 * i + 1] = ch[right][i] }
+            // runs of exact zeros ≥ 0.5 s (or at the very end, any length over 20 ms) are holes
+            var start = 0, i = 0
+            let minRun = Int(0.5 * rate)
+            while i < n {
+                if ch[0][i] == 0 && ch[right][i] == 0 {
+                    var j = i
+                    while j < n && ch[0][j] == 0 && ch[right][j] == 0 { j += 1 }
+                    if j - i >= minRun || (j >= n && j - i > Int(0.02 * rate)) {
+                        if i > start { ranges.append([Double(start) / rate, Double(i) / rate]) }
+                        start = j
+                    }
+                    i = j
+                } else { i += 1 }
+            }
+            if n > start { ranges.append([Double(start) / rate, Double(n) / rate]) }
+        }
+        r.covered.covered = ranges
+        let gaps = r.covered.gaps()
+        guard fromScratch || !gaps.isEmpty else { return [] }
+        // keep the old recording
+        let legacy = f.url.appending(path: "_legacy")
+        try? FileManager.default.createDirectory(at: legacy, withIntermediateDirectories: true)
+        let stamp = ISO8601DateFormatter.string(from: Date(), timeZone: .current, formatOptions: [.withFullDate, .withTime])
+        try? FileManager.default.moveItem(at: f.recordingFile, to: legacy.appending(path: "recording-\(stamp).m4a"))
+        if Self.write(r.samples, rate: rate, to: partialFile(f), lossless: true) {
+            try? JSONEncoder().encode(ranges).write(to: partialCoverage(f))
+        }
+        revision += 1
+        return gaps
+    }
+
+    /// Chart the song again from its complete recording: the result is a new version, used once the player picks it.
+    func remake(_ f: SongFolder) {
+        guard Self.isInstalled else { phase = .needsSetup; return }
+        guard phase != .making, FileManager.default.fileExists(atPath: f.recordingFile.path), let song = try? f.song() else { return }
+        folder = f
+        songID = song.id
+        makeChart(from: f.recordingFile, folder: f, duration: song.duration)
     }
 
     // MARK: recording files
@@ -219,7 +309,7 @@ final class ChartMaker {
     private func partialCoverage(_ f: SongFolder) -> URL { f.url.appending(path: "recording-partial.json") }
 
     private func savePartial() {
-        guard let r = rec, let folder, r.covered.progress > 0, !r.covered.isComplete else { return }
+        guard let r = rec, let folder, r.covered.progress > 0, !Self.isDone(r, position: nil) else { return }
         lastSave = HostClock.now()
         if Self.write(r.samples, rate: r.rate, to: partialFile(folder), lossless: true) {
             try? JSONEncoder().encode(r.covered.covered).write(to: partialCoverage(folder))
@@ -331,8 +421,22 @@ final class ChartMaker {
             try? FileManager.default.removeItem(at: job.audio)          // the temporary WAV
             if !keepRecordings { try? FileManager.default.removeItem(at: job.folder.recordingFile) }
             lastError = nil
-            if let notes, (try? SongLibrary.addAudio(from: job.keep.0, to: job.keep.1, notes: notes.notes, method: notes.method,
-                                                       in: job.folder)) == true {
+            if let notes, job.folder.currentChart() != nil {
+                // a song that has a chart: the new one is another version, to compare and pick
+                if let r = try? SongLibrary.remakeChart(notes: notes.notes, method: notes.method, in: job.folder) {
+                    // the recording (and its split tracks) sat off the song's timeline by the same lag: move them,
+                    // so the music and the chart play together again
+                    if abs(r.lag) >= 0.005 {
+                        let f = job.folder
+                        for url in [f.recordingFile, f.drumsStemFile, f.musicStemFile] where FileManager.default.fileExists(atPath: url.path) {
+                            _ = Self.shift(url, by: r.lag)
+                        }
+                    }
+                    finished = job.folder
+                    notifyFinished(job.folder)
+                }
+            } else if let notes, (try? SongLibrary.addAudio(from: job.keep.0, to: job.keep.1, notes: notes.notes, method: notes.method,
+                                                              in: job.folder)) == true {
                 finished = job.folder
                 notifyFinished(job.folder)
             }
@@ -371,6 +475,26 @@ final class ChartMaker {
         do { try file.write(from: buf) } catch { return false }
         file.close()
         return true
+    }
+
+    /// Move an audio file on its timeline: `lag` > 0 drops its first `lag` seconds (it was late), < 0 puts silence
+    /// before it; the length stays. Written lossless, in place.
+    static func shift(_ url: URL, by lag: Double) -> Bool {
+        guard let f = try? AVAudioFile(forReading: url),
+              let buf = AVAudioPCMBuffer(pcmFormat: f.processingFormat, frameCapacity: AVAudioFrameCount(f.length)),
+              (try? f.read(into: buf)) != nil, let ch = buf.floatChannelData else { return false }
+        let n = Int(buf.frameLength), rate = f.processingFormat.sampleRate
+        let d = Int((lag * rate).rounded())
+        let right = buf.format.channelCount > 1 ? 1 : 0
+        var out = [Float](repeating: 0, count: n * 2)
+        for i in 0..<n {
+            let j = i + d
+            guard j >= 0, j < n else { continue }
+            out[2 * i] = ch[0][j]; out[2 * i + 1] = ch[right][j]
+        }
+        let tmp = url.deletingLastPathComponent().appending(path: ".shift-\(UUID().uuidString).m4a")
+        guard write(out, rate: rate, to: tmp, lossless: true) else { return false }
+        return (try? FileManager.default.replaceItemAt(url, withItemAt: tmp)) != nil
     }
 
     /// Any audio file → float WAV (for the chart maker).

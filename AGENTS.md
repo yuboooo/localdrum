@@ -7,7 +7,9 @@
   `Quantizer`, `ChartCompare`/`NoteMatch`, `Proposals`, `Coach` trouble spots, `Exercise`), `SongLibrary.swift`
   (song folders: ingest a take, accept / reject / revert), `AudioChart.swift` (hits heard in the song, coverage,
   `ChartCleanup`, draft → v1), `SeamAligner.swift` (sample-accurate seams in recordings), `TakeCorrection.swift`
-  (a take as meant: latency + lean removed, matched to the chart, snapped, cleaned; tightened versions).
+  (a take as meant: latency + lean removed, matched to the chart, snapped, cleaned; tightened versions),
+  `Recordings.swift` (a song's numbered recordings),
+  `Score.swift` (chart heading, accents / ghost notes, section marks), `MusicXML.swift` (MusicXML 4.0 export).
   No UI, no audio: everything here is unit-tested.
 - `Sources/localdrum-cli/` — the `localdrum` command (`list`, `analyze`, `export`, `path`).
 - `Sources/Localdrum/` — the Mac app (target `LocaldrumApp`; SwiftUI, macOS 26): `AppModel` (state, recording,
@@ -16,7 +18,7 @@
   process tap of the music app), `ChartMaker` (pieces of the song → chart maker process → `SongLibrary.addAudio`),
   `PluginDrums` (the user's drum instrument plugin, rendered offline; key maps in `PluginKeys`, velocities in `Dynamics`), `ChartPlayer` (chart playback; with the recording the drums are pre-rendered by `ChartRenderer` and played on the
   same audio timeline — never schedule them with timers against a recording), MIDI out to the kit,
-  `Transport` (song player UI: waveform scrubber, loop, speed, mix), `NotationView` (WKWebView + `Resources/notation/notation.html`, VexFlow), views (`PracticeView`,
+  `Transport` (song player UI: waveform scrubber, loop, speed, mix), `NotationView` (WKWebView + `Resources/notation/notation.html`, VexFlow; the same page lays out PDF pages for `ScoreExport`), views (`PracticeView`,
   `TakeView`, `SongView`, `KitView`, `SettingsView`).
 - `transcriber/` — the chart maker (Python, own environment; `scripts/install-transcriber.sh`): Demucs separation +
   ADTOF hits (or the built-in NMF finder) in `localdrum_transcribe.py` (`--serve` for the app), `evaluate.py`
@@ -78,5 +80,9 @@ library.
 `LOCALDRUM_SELFTEST_PLUGIN=<name>` (with a temporary `LOCALDRUM_HOME`) loads that drum plugin, reports what it
 looks like, renders every drum once to `/tmp/ld-plugin.caf` and quits (`…_WINDOW=1` also opens its window,
 `…_SCAN=1` plays every key) — see docs/drum-sound.md › For agents.
+`LOCALDRUM_COMPARE=<version>` and `LOCALDRUM_TAB=chart|recordings|takes|review` (with `LOCALDRUM_SHOW=song:<folder>`)
+open the song comparing that version, or on that tab.
+`LOCALDRUM_SELFTEST_EXPORT=<song folder>[:mine]` writes that chart to `/tmp/ld-chart.pdf` and `.musicxml` (read-only
+on the library) — look at the pages.
 For UI changes, look at it: `LOCALDRUM_SHOW=kit|latest|song|exercise` opens a page at launch;
 `LOCALDRUM_FIXTURE_DIR=<dir> swift test --filter writeDemoLibraryIfAsked` writes a demo song library to open.

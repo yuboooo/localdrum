@@ -65,6 +65,22 @@ public struct AudioChart: Codable, Sendable {
 
     public func isCovered(_ t: Double) -> Bool { covered.contains { t >= $0[0] && t < $0[1] } }
 
+    /// Recorded from the very start to `end` with no gap at all (only sample-rounding seams, `seam` s).
+    public func coversWithoutGaps(to end: Double, seam: Double = 0.02) -> Bool {
+        covered.count == 1 && covered[0][0] <= seam && covered[0][1] >= end - seam
+    }
+
+    /// What is still missing of the song (stretches longer than `seam`).
+    public func gaps(seam: Double = 0.02) -> [ClosedRange<Double>] {
+        var out: [ClosedRange<Double>] = [], a = 0.0
+        for r in covered {
+            if r[0] > a + seam { out.append(a...r[0]) }
+            a = max(a, r[1])
+        }
+        if duration > a + seam { out.append(a...duration) }
+        return out
+    }
+
     /// The first stretch of the song not analysed yet, starting at or after `t`.
     public func nextGap(after t: Double) -> ClosedRange<Double>? {
         var a = max(0, t)
@@ -76,7 +92,8 @@ public struct AudioChart: Codable, Sendable {
     }
 
     /// Add one analysed piece: its hits replace any earlier ones in that range.
-    public mutating func add(from: Double, to: Double, notes new: [AudioNote], method m: String?) {
+    /// `seam`: pieces closer than this count as continuous (a second for analysed pieces; a recording uses almost none).
+    public mutating func add(from: Double, to: Double, notes new: [AudioNote], method m: String?, seam: Double = 1.0) {
         guard to > from else { return }
         notes.removeAll { $0.t >= from && $0.t < to }
         notes.append(contentsOf: new.filter { $0.t >= from && $0.t < to })
@@ -85,8 +102,8 @@ public struct AudioChart: Codable, Sendable {
         rs.sort { $0[0] < $1[0] }
         var merged: [[Double]] = []
         for r in rs {
-            // pieces meet with small seams (a second at most): count them as continuous
-            if let last = merged.last, r[0] <= last[1] + 1.0 { merged[merged.count - 1][1] = max(last[1], r[1]) }
+            // pieces meet with small seams: count them as continuous
+            if let last = merged.last, r[0] <= last[1] + seam { merged[merged.count - 1][1] = max(last[1], r[1]) }
             else { merged.append(r) }
         }
         covered = merged
@@ -243,7 +260,8 @@ extension SongLibrary {
         let draft = ChartCleanup.clean(AudioNote.sortToms(audio.notes), grid: grid, beatsPerBar: song.beatsPerBar, covered: audio.isCovered)
         if song.currentVersion == nil {
             if audio.isComplete {
-                let chart = Chart(version: 1, parent: nil, message: "Made from the song's audio", notes: draft)
+                let chart = Chart(version: 1, parent: nil, message: "Made from the song's audio", notes: draft,
+                                  recording: folder.recordingInUse)
                 try FileManager.default.createDirectory(at: folder.chartsDir, withIntermediateDirectories: true)
                 try encoder.encode(chart).write(to: folder.chartFile(1), options: .atomic)
                 song.currentVersion = 1
@@ -269,6 +287,43 @@ extension SongLibrary {
             }
         }
         return !wasComplete && audio.isComplete
+    }
+
+    /// The song charted again from a new analysis of its whole recording: a new version, **not in use** until the
+    /// player picks it (Versions › Use). A new recording can sit a little earlier or later on the song's timeline
+    /// than the one the beat grid came from (the music app's reported position and what it plays differ by its
+    /// output buffering, and that changes between plays and devices). So the new hits are first lined up with the
+    /// chart the grid was made with (cross-correlation, ±0.5 s, as for takes) — else every note would land a
+    /// fraction of a beat off and be written as triplets. The old analysis is kept in `_legacy/`; the beat grid
+    /// stays, so every version and my chart still line up. Returns the new version and the lag removed (seconds:
+    /// positive = the new recording was late; move its audio by that much too).
+    @discardableResult
+    public static func remakeChart(notes raw: [AudioNote], method: String?, in folder: SongFolder) throws -> (version: Int, lag: Double) {
+        let song = try folder.song()
+        guard let grid = song.grid, let current = folder.currentChart() else { throw CocoaError(.fileReadNoSuchFile) }
+        // the chart the grid came from: the first one made from the audio (else the one in use)
+        let gridChart = song.beatsSource == "audio" ? (folder.chart(1) ?? current) : current
+        let reference = gridChart.notes.map { (t: grid.time(atPosition: $0.pos), lane: $0.piece.lane) }
+        let hits = raw.filter { $0.confidence >= 0.3 }.map { TakeCorrection.SongHit(t: $0.t, piece: $0.piece, velocity: $0.velocity) }
+        let lag = TakeCorrection.globalLag(hits, reference: reference)
+        let notes = raw.map { n -> AudioNote in var n = n; n.t -= lag; return n }.filter { $0.t >= 0 && $0.t < song.duration }
+        let old = folder.url.appending(path: "audio.json")
+        if FileManager.default.fileExists(atPath: old.path) {
+            let legacy = folder.url.appending(path: "_legacy")
+            try FileManager.default.createDirectory(at: legacy, withIntermediateDirectories: true)
+            let stamp = ISO8601DateFormatter.string(from: Date(), timeZone: .current, formatOptions: [.withFullDate, .withTime])
+            try? FileManager.default.moveItem(at: old, to: legacy.appending(path: "audio-\(stamp).json"))
+        }
+        var audio = AudioChart(duration: song.duration)
+        audio.add(from: 0, to: song.duration, notes: notes, method: method)
+        try folder.save(audio)
+        let draft = ChartCleanup.clean(AudioNote.sortToms(audio.notes), grid: grid, beatsPerBar: song.beatsPerBar, covered: audio.isCovered)
+        let next = (folder.versions().last ?? 0) + 1
+        let msg = abs(lag) >= 0.005 ? "Made again from the song's audio (lined up by \(Int((lag * 1000).rounded())) ms)"
+                                    : "Made again from the song's audio"
+        let chart = Chart(version: next, parent: current.version, message: msg, notes: draft, recording: folder.recordingInUse)
+        try encoder.encode(chart).write(to: folder.chartFile(next), options: .atomic)
+        return (next, lag)
     }
 
     /// The chart to show and compare against: the current version, or — while the song is still being charted —

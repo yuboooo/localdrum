@@ -8,7 +8,7 @@ MIDI, the click and the camera are captured on the same clock, so clicking any h
 Takes hand off to localcut (a companion local video editor) for editing drum videos cut to what you actually
 played.
 
-> Status: 0.6 — early. macOS 26+ on Apple Silicon. GPL-3.0.
+> Status: 0.7 — early. macOS 26+ on Apple Silicon. GPL-3.0.
 
 ## What it does
 - **Live timing** — lanes per drum (crash, ride, hi-hat, toms, snare, kick), each hit coloured green / orange / red
@@ -35,16 +35,46 @@ played.
 - **Songs** — play a song in Spotify and localdrum shows what's playing, and whether it has a drum chart.
   - **Charts made from the song** — press *Make a Chart*, or just start playing along (it starts by itself).
     localdrum records the song while it plays (skipping around is fine; an unfinished recording is kept and
-    continued the next time the song plays). Once the whole song has been heard, the chart is made from the
-    complete recording in one go (about a minute): the drums are separated from the music (Demucs), every hit is
+    continued the next time the song plays). It counts as recorded only when every moment of the song is there,
+    start to end, without a gap; a song played to its very end also counts, since the music app's length can run
+    a little past its audio. Each moment is placed by the song's own position, so the next song is never
+    recorded into it. The chart is then made from the complete recording in one go (about a minute): the drums are separated from the music (Demucs), every hit is
     found and named (ADTOF), then written down the way a drummer would — snapped to the song's beat, one hi-hat at a
     time, two hands and two feet, bars of the same groove made consistent. A notification says when it's ready.
     The recording is kept in the song's folder (`recording.m4a`, lossless) for re-charting and practice — it stays
     on this Mac (Settings › Charts; check your music service's terms). No way to play the song? *Other Ways ›
     Use an Audio File* or *Use My Playing*.
-  - **Real drum notation** — the chart as standard drum-set notation (VexFlow; hands stems up, feet stems down,
-    × noteheads for cymbals, "o" for open hi-hat, one-bar repeat signs, multi-bar rests), or as lanes. Click a bar
-    to select it. Bars to review are tinted blue, bars that keep going wrong orange.
+  - **Charting again** — under *Recordings*: *Make a New Chart* (from the recording in use), *Record Again ›
+    Only What's Missing* (silent gaps, e.g. a cut-off end, are recorded when you play them) or *The Whole
+    Song*. A new chart is a new version, not used yet.
+    *Compare* shows it note by note against the chart in use: green notes are only in it, faint red heads only
+    in the other. *Use* switches to it, and every version is kept, so you can switch back and forth any time.
+    A new recording is first lined up with the one the beat grid came from (the music app's reported position
+    drifts by its output buffering between plays and devices): the hits and the audio are moved by the measured
+    lag, so the chart and the music stay together. Old recordings and analyses go to the song's `_legacy/`.
+  - **Real drum notation** — the whole song from bar 1 as a complete chart, or as lanes:
+    - **Heading:** title, artist, *Transcribed by* (your name, Settings › Charts), tempo (♩ = …), which chart and
+      version, and a key to the drums used.
+    - **Notation:** standard drum-set notation (VexFlow; hands stems up, feet stems down, × noteheads for
+      cymbals, "o" for open hi-hat).
+    - **Dynamics:** accents (>) and ghost notes ( ), from each drum's velocities relative to its usual level.
+    - **Layout:** one-bar repeats with a count (2, 3, …), empty stretches (intro, breaks, ending) as numbered
+      multi-bar rests, and section marks (A, B, …) where the groove changes. Section marks are a guess.
+
+    Click a bar to select it. Bars to review are tinted blue, bars that keep going wrong orange.
+  - **The song page** — three tabs.
+    - **Chart:** the player, and the chart filling the window (the only thing that scrolls). One row of
+      controls: the song's chart or mine, the version (*v2 · Recording 2*: pick another to compare it with
+      the one in use, note by note), notation or lanes.
+    - **Recordings:** Recording 1, 2, …, which one is in use, and which charts came from each, with *Make a
+      New Chart*, *Use This Recording* and *Record Again* (the whole song, or only what's missing).
+    - **Takes:** your takes.
+
+    *Review* appears only when there is something to review. The ⋯ menu has export, and getting a chart from
+    an audio file or from your playing.
+  - **Export a chart** — *Export Chart* (toolbar) › **PDF** (Letter or A4 by your region, paginated, page numbers;
+    drawn by the same page as the screen) or **MusicXML** (opens in MuseScore, Dorico, Sibelius, Guitar Pro, with
+    each drum's sound, accents, ghost notes, sections and tempo).
   - **The song player** — the song's recording and its chart together, like an editor's transport: play / pause
     (Space), back to the start, ← → by bar, where you are (bar · time); a waveform timeline with bar numbers — click
     to jump, drag across to loop that stretch (snapped to bars, seamless); click a bar in the notation to jump there;
