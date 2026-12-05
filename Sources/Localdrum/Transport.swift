@@ -17,7 +17,32 @@ struct Transport: View {
         let p = model.chartPlayer!
         @Bindable var player = p
         VStack(spacing: 8) {
-            HStack(spacing: 12) {
+            // the full row, or a compact one (icons) in a narrow window
+            ViewThatFits(in: .horizontal) {
+                controls(compact: false)
+                controls(compact: true)
+            }
+            Scrubber(song: song, chart: chart, peaks: peaks)
+                .frame(height: 64)
+            TrackStrip(song: song, folder: folder, line: line)
+        }
+        .padding(12)
+        .background(.background.secondary, in: RoundedRectangle(cornerRadius: 14))
+        .onAppear {
+            p.load(song: song, chart: chart, folder: folder, kit: model.settings.kit, line: line)
+            model.chartMaker.separateTracks(folder)            // songs charted before tracks were kept
+        }
+        .onChange(of: chart.notes) { p.load(song: song, chart: chart, folder: folder, kit: model.settings.kit, line: line) }
+        .onChange(of: line) { p.load(song: song, chart: chart, folder: folder, kit: model.settings.kit, line: line) }
+        .task(id: song.id) { peaks = await Self.waveform(folder.recordingFile, bins: 1600) }
+        .onKeyPress(.leftArrow) { step(-1); return .handled }
+        .onKeyPress(.rightArrow) { step(1); return .handled }
+    }
+
+    private func controls(compact: Bool) -> some View {
+        let p = model.chartPlayer!
+        @Bindable var player = p
+        return HStack(spacing: 12) {
                 Button { p.stop() } label: { Image(systemName: "backward.end.fill") }
                     .buttonStyle(.borderless)
                     .help("Back to the start")
@@ -57,7 +82,7 @@ struct Transport: View {
                     let b = Int(ceil(g.position(at: l.upperBound) / Double(song.beatsPerBar)))
                     HStack(spacing: 4) {
                         Image(systemName: "repeat")
-                        Text(a >= b ? "Loop bar \(a)" : "Loop bars \(a)–\(b)")
+                        if !compact { Text(a >= b ? "Loop bar \(a)" : "Loop bars \(a)–\(b)") }
                         Button { p.loop = nil } label: { Image(systemName: "xmark.circle.fill") }
                             .buttonStyle(.borderless)
                             .help("Stop looping")
@@ -71,7 +96,9 @@ struct Transport: View {
                         ForEach([0.5, 0.6, 0.7, 0.8, 0.85, 0.9, 1.0], id: \.self) { Text("\(Int($0 * 100))%").tag($0) }
                     }
                     .pickerStyle(.inline)
-                } label: { Label("\(Int(p.speed * 100))%", systemImage: "speedometer") }
+                } label: {
+                    if compact { Text("\(Int(p.speed * 100))%") } else { Label("\(Int(p.speed * 100))%", systemImage: "speedometer") }
+                }
                     .menuStyle(.button)
                     .fixedSize()
                     .help("Speed — the song keeps its pitch")
@@ -88,25 +115,12 @@ struct Transport: View {
                         Divider()
                         Button("Follow Spotify Instead") { p.followMusicApp() }
                     }
-                } label: { Label(p.sound == .mac ? "Mac sound" : "Kit sound", systemImage: "speaker.wave.2") }
+                } label: {
+                    if compact { Image(systemName: "speaker.wave.2") } else { Label(p.sound == .mac ? "Mac sound" : "Kit sound", systemImage: "speaker.wave.2") }
+                }
                     .menuStyle(.button)
                     .fixedSize()
             }
-            Scrubber(song: song, chart: chart, peaks: peaks)
-                .frame(height: 64)
-            TrackStrip(song: song, folder: folder, line: line)
-        }
-        .padding(12)
-        .background(.background.secondary, in: RoundedRectangle(cornerRadius: 14))
-        .onAppear {
-            p.load(song: song, chart: chart, folder: folder, kit: model.settings.kit, line: line)
-            model.chartMaker.separateTracks(folder)            // songs charted before tracks were kept
-        }
-        .onChange(of: chart.notes) { p.load(song: song, chart: chart, folder: folder, kit: model.settings.kit, line: line) }
-        .onChange(of: line) { p.load(song: song, chart: chart, folder: folder, kit: model.settings.kit, line: line) }
-        .task(id: song.id) { peaks = await Self.waveform(folder.recordingFile, bins: 1600) }
-        .onKeyPress(.leftArrow) { step(-1); return .handled }
-        .onKeyPress(.rightArrow) { step(1); return .handled }
     }
 
     private func step(_ bars: Int) {
@@ -277,12 +291,26 @@ struct TrackStrip: View {
         let split = folder.hasStems
         let takes = SongLibrary.takes(forSongID: song.id)
         VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 8) {
-                chip(split ? "Music without drums" : "The song", "music.note", "From the recording", $p.musicOn)
-                if split { chip("The song's drums", "waveform", "Separated from the recording", $p.songDrumsOn) }
-                chip(line == .mine ? "My chart" : "Song's chart", "music.note.list", "The notation, played by the kit", $p.chartOn)
+            // full names when there's room, short ones in a narrow window
+            ViewThatFits(in: .horizontal) {
+                chips(short: false, split: split, takes: takes)
+                chips(short: true, split: split, takes: takes)
+            }
+            Text(takes.isEmpty && !split ? p.hearing : p.hearing + (split ? "" : " · “Without drums” becomes available once the song is split"))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .lineLimit(2)
+        }
+    }
+
+    private func chips(short: Bool, split: Bool, takes: [(TakeFolder, Take)]) -> some View {
+        @Bindable var p = model.chartPlayer!
+        return HStack(spacing: 8) {
+                chip(split ? (short ? "Music" : "Music without drums") : "The song", "music.note", "From the recording", $p.musicOn)
+                if split { chip(short ? "Drums" : "The song's drums", "waveform", "Separated from the recording", $p.songDrumsOn) }
+                chip(line == .mine ? "My chart" : (short ? "Chart" : "Song's chart"), "music.note.list", "The notation, played by the kit", $p.chartOn)
                 HStack(spacing: 0) {
-                    chip(p.mine.map { "My take · \($0.name)" } ?? "My take", "person.wave.2",
+                    chip(short ? "My take" : (p.mine.map { "My take · \($0.name)" } ?? "My take"), "person.wave.2",
                          "What you played, in step with the song, played by the kit", Binding(get: { p.takeOn }, set: { on in
                              if on, p.mine == nil, let (f, t) = takes.first { p.useTake(f, take: t, tightened: false) } else { p.takeOn = on }
                          }))
@@ -297,11 +325,7 @@ struct TrackStrip: View {
                         .disabled(takes.isEmpty)
                         .help("Choose which take")
                 }
-                Spacer()
-            }
-            Text(takes.isEmpty && !split ? p.hearing : p.hearing + (split ? "" : " · “Without drums” becomes available once the song is split"))
-                .font(.caption)
-                .foregroundStyle(.secondary)
+                Spacer(minLength: 0)
         }
     }
 

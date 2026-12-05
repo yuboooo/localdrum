@@ -89,11 +89,21 @@ Bar of a note = floor(pos / beatsPerBar); its time = the song grid at `pos`.
 ### `recording.m4a` — the song (ALAC, lossless, stereo)
 Recorded while the song played (or imported from a file), time 0 = song start. While unfinished:
 `recording-partial.caf` + `recording-partial.json` (covered ranges, song seconds). Kept unless Settings › Charts ›
-*Keep each song's recording* is off.
+*Keep each song's recording* is off. Complete means one covered range from 0 to the end (20 ms seams at most),
+or to where the song's audio ended when it played to its end. *Record the Missing Parts* turns a recording back
+into a partial one (runs of exact digital silence of 0.5 s or more, or at the very end, count as missing). The
+old file moves to `_legacy/recording-<date>.m4a`; a new analysis moves the old `audio.json` to
+`_legacy/audio-<date>.json`. Charted again, a song's new recording is lined up with the chart the beat grid came
+from (cross-correlation of the hits, ±0.5 s); `recording.m4a` and both stems are then moved by that lag, so song
+time stays one timeline.
 
 ### `stem-drums.m4a`, `stem-music.m4a` — the recording split by Demucs (ALAC, stereo): the song's drums, and
 everything else. Written when the chart is made (or, for older songs, when the song is opened); kept with the
 recording.
+
+Charts made from the song's audio carry `"recording": n`, the recording they came from. Recordings are numbered by
+when they were recorded: `recording.m4a` (in use) and `_legacy/recording-<date>.m4a` (earlier ones), oldest is 1.
+*Use This Recording* swaps the chosen one into `recording.m4a` (the one in use and its stems move to `_legacy/`).
 
 ### `chart-vNNN-<notes>-<sound>.caf`, `mychart-…` — a chart version rendered to audio (ALAC); a cache, safe to delete
 
@@ -134,3 +144,15 @@ takes). `song.json` › `myVersion` is the version in use.
 { "name": "My Module", "devices": ["My Module"],          // matched against the MIDI device name
   "notes": { "36": "kick", "38": "snare", "40": "snareRim", "46": "hihatOpen" } }
 ```
+
+### Exported charts (where you save them)
+
+- **PDF:** Letter or A4 by region, made from the same page that draws the score.
+- **MusicXML 4.0** (`.musicxml`, partwise): one percussion part, voice 1 for hands and voice 2 for feet.
+  - **Drums:** each drum is an instrument with its General MIDI key (`midi-unpitched` = key + 1).
+  - **Marks:** accents are `<accent/>`, ghost notes are `notehead parentheses="yes"`, open hi-hat is
+    `<technical><open/>`.
+  - **Structure:** sections are `<rehearsal>` and empty stretches are `<multiple-rest>`.
+  - **Credits:** title, artist (composer) and transcriber (arranger).
+
+`settings.json` › `yourName` is the name printed as "Transcribed by …" (optional).

@@ -9,6 +9,9 @@
 - `localdrum` CLI (list / analyze / export); localcut hand-off files
 - Songs: what Spotify plays; takes on song time; chart versions from your takes with per-bar accept / reject,
   revert; trouble spots; looped exercises (speed, hands / feet), scored per pass
+- Recordings complete only without gaps; record missing parts; chart again as a new version (look, compare, use)
+- Complete charts: heading, key, dynamics (accents, ghost notes), repeat counts, multi-bar rests, section marks;
+  PDF (paginated) and MusicXML export
 - Drum sound from the user's instrument plugin (Audio Unit), rendered offline; its window and settings kept;
   per-plugin key maps (user files); every drum checked after loading; e-kit velocities leveled
 - Takes recorded in the song player, corrected (latency, lean, chart snap, cleanup); listen to / export your version
@@ -27,7 +30,6 @@
       second model such as ADT_STR, CC BY-SA, on the drum stem); YourMT3+ as an alternative engine
 - [ ] Fix the downbeat / tempo of a song by hand; songs with tempo changes
 - [ ] Edit a chart note by note (in the notation)
-- [ ] Export MusicXML / PDF
 - [ ] Count-in before recording; camera with song-player takes
 - [ ] Choose any installed Audio Unit drum instrument (AU hosting); the sampled kit for live playing too
 - [ ] A chart branch "my version" built from your takes (separate from the song's chart)

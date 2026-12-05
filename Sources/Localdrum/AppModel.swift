@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import LocaldrumKit
+import PDFKit
 import Observation
 
 /// A hit as shown live. `host` is the corrected host time (s) at which the pad was struck.
@@ -221,6 +222,27 @@ final class AppModel {
     /// stdout and quit — for checking the whole path (MIDI → clock → take → analysis) without clicking.
     /// Combine with `LOCALDRUM_TAKES=<tmp dir>` so test takes don't land among real ones.
     private func runSelfTestIfAsked() {
+        // LOCALDRUM_SELFTEST_EXPORT=<song folder name>[:mine]: export its chart to /tmp/ld-chart.pdf and
+        // /tmp/ld-chart.musicxml (nothing written into the library), report to /tmp/ld-export.txt, quit
+        if let v = ProcessInfo.processInfo.environment["LOCALDRUM_SELFTEST_EXPORT"] {
+            Task { @MainActor in
+                let parts = v.split(separator: ":"), mine = parts.count > 1 && parts[1] == "mine"
+                var report = ""
+                if let f = songs.first(where: { $0.url.lastPathComponent == String(parts[0]) }), let song = try? f.song(),
+                   let chart = mine ? f.currentMyChart() : f.currentChart() {
+                    let p = ScoreExport.payload(song: song, chart: chart, mine: mine, transcriber: settings.yourName)
+                    do {
+                        try await ScoreExport.pdf(p, to: URL(filePath: "/tmp/ld-chart.pdf"))
+                        try ScoreExport.musicXML(chart: chart, info: p.info!, barCount: song.barCount, sections: p.sections,
+                                                 to: URL(filePath: "/tmp/ld-chart.musicxml"))
+                        report = "pages \(PDFDocument(url: URL(filePath: "/tmp/ld-chart.pdf"))?.pageCount ?? 0), sections \(p.sections.map { $0 + 1 })"
+                    } catch { report = "failed: \(error)" }
+                } else { report = "no such song or chart" }
+                try? report.write(toFile: "/tmp/ld-export.txt", atomically: true, encoding: .utf8)
+                NSApp.terminate(nil)
+            }
+            return
+        }
         // LOCALDRUM_SELFTEST_PLUGIN=<name>: load that drum plugin (not saved in settings), hit every drum once a
         // second, write /tmp/ld-plugin.caf and a report to /tmp/ld-plugin.txt, quit
         if let name = ProcessInfo.processInfo.environment["LOCALDRUM_SELFTEST_PLUGIN"] {
@@ -642,8 +664,8 @@ final class AppModel {
         chartMaker.tick(track: t)
         player.setFast(chartMaker.isListening)
         // a song we started charting before comes back: carry on where we left off
-        if newSong, let t, t.playing, !chartMaker.isListening, let f = songFolder(id: t.id), f.currentChart() == nil,
-           (recordedShare(f) ?? 0) > 0 {
+        if newSong, let t, t.playing, !chartMaker.isListening, let f = songFolder(id: t.id),
+           f.currentChart() == nil || chartMaker.hasPartial(f), (recordedShare(f) ?? 0) > 0 {
             chartMaker.start(track: t)
         }
         guard var r = recording, let t, t.playing else { return }
@@ -658,7 +680,7 @@ final class AppModel {
         if chartMaker.songID == (try? f.song().id), chartMaker.isListening { return chartMaker.progress }
         guard let data = try? Data(contentsOf: f.url.appending(path: "recording-partial.json")),
               let cov = try? JSONDecoder().decode([[Double]].self, from: data), let d = try? f.song().duration, d > 0 else { return nil }
-        return min(1, cov.reduce(0) { $0 + $1[1] - $1[0] } / d)
+        return min(0.99, cov.reduce(0) { $0 + $1[1] - $1[0] } / d)      // unfinished: never shown as 100%
     }
 
     func songFolder(id: String) -> SongFolder? { songs.first { (try? $0.song().id) == id } ?? SongLibrary.folder(forSongID: id) }

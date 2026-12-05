@@ -31,6 +31,8 @@ public struct Settings: Codable, Sendable, Equatable {
     public var playKitSounds = false
     /// the instrument plugin (Audio Unit) that plays charts and takes; nil: the Mac's basic drum sounds
     public var drumPlugin: PluginRef?
+    /// your name on charts you print or export ("Transcribed by …"); nil or empty: not shown
+    public var yourName: String?
     public var recordVideo = false
     public var cameraID: String?
     public var microphoneID: String?
@@ -67,6 +69,7 @@ public struct Settings: Codable, Sendable, Equatable {
         accentFirstBeat = (try? c.decodeIfPresent(Bool.self, forKey: .accentFirstBeat)) ?? d.accentFirstBeat
         playKitSounds = (try? c.decodeIfPresent(Bool.self, forKey: .playKitSounds)) ?? d.playKitSounds
         drumPlugin = try? c.decodeIfPresent(PluginRef.self, forKey: .drumPlugin)
+        yourName = try? c.decodeIfPresent(String.self, forKey: .yourName)
         recordVideo = (try? c.decodeIfPresent(Bool.self, forKey: .recordVideo)) ?? d.recordVideo
         cameraID = try? c.decodeIfPresent(String.self, forKey: .cameraID)
         microphoneID = try? c.decodeIfPresent(String.self, forKey: .microphoneID)

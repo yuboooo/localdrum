@@ -212,16 +212,13 @@ public enum SongLibrary {
         if line == .song { try folder.save(book) } else { try folder.saveMine(book) }
     }
 
-    /// Go back to an older version — as a new version, so history only grows.
+    /// Use version `v` of a chart line. Versions never change once written, so this only says which one is in use:
+    /// every version stays, and you can switch between them any time.
     @discardableResult
     public static func revert(to v: Int, in folder: SongFolder, line: Line = .song) throws -> Chart? {
-        guard let old = line == .song ? folder.chart(v) : folder.myChart(v) else { return nil }
+        guard let chart = line == .song ? folder.chart(v) : folder.myChart(v) else { return nil }
         var song = try folder.song()
-        let next = ((line == .song ? folder.versions() : folder.myVersions()).last ?? 0) + 1
-        let chart = Chart(version: next, parent: line == .song ? song.currentVersion : song.myVersion, message: "Back to v\(v)", notes: old.notes)
-        if line == .mine { try FileManager.default.createDirectory(at: folder.myChartsDir, withIntermediateDirectories: true) }
-        try encoder.encode(chart).write(to: line == .song ? folder.chartFile(next) : folder.myChartFile(next), options: .atomic)
-        if line == .song { song.currentVersion = next } else { song.myVersion = next }
+        if line == .song { song.currentVersion = v } else { song.myVersion = v }
         try folder.save(song)
         return chart
     }

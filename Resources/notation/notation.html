@@ -17,6 +17,21 @@
             background: linear-gradient(90deg, rgba(10,132,255,0), rgba(10,132,255,.28), rgba(10,132,255,0)); will-change: transform; }
   svg { overflow: visible; }
   .empty { color: #888; padding: 24px; font-size: 14px; }
+  .head { padding: 10px 6px 0; margin-bottom: 26px; font-family: 'Iowan Old Style', 'New York', ui-serif, Georgia, serif; }
+  .head .title { font-size: 34px; font-weight: 500; text-align: center; letter-spacing: 0.01em; margin: 8px 0 2px; }
+  .head .artist { font-size: 16px; font-style: italic; text-align: center; margin-bottom: 16px; }
+  .head .credits { display: flex; justify-content: space-between; align-items: flex-start; }
+  .head .rule { width: 34%; margin: 0 auto 9px; border-top: 0.75px solid currentColor; opacity: 0.55; }
+  .head .colophon { text-align: center; font-size: 11.5px; letter-spacing: 0.24em; opacity: 0.72; margin-bottom: 18px; }
+  .head .colophon .dot { margin: 0 0.5em; }
+  .head .keyname { font-size: 10px; letter-spacing: 0.2em; opacity: 0.6; margin: 0 0 -6px 2px; }
+  .head .keybox { opacity: 0.9; }
+  body.print { background: #fff; color: #000; }
+  body.print #score { padding: 0; }
+  .system { line-height: 0; }
+  .page { position: relative; background: #fff; color: #000; overflow: hidden; }
+  .page .foot { position: absolute; display: flex; justify-content: space-between; font: 11px 'Iowan Old Style', Georgia, serif; color: #333; }
+  .page .foot .run { font-style: italic; }
 </style>
 <script src="vexflow.js"></script>
 </head>
@@ -50,10 +65,11 @@ const MAP = {
 let state = null;      // last data
 let layout = [];       // per bar: {x, w, y, bar, span}
 let events = [];       // drawn notes: {beat (absolute), x, els}
-let cursor = null, barMark = null, svgDx = 0, svgDy = 0;   // the score's offset inside #score (svg has no offsetLeft)
+let cursor = null, barMark = null, svgDx = 0, svgDy = 0, scoreTop = 0;   // the score's offset inside #score (svg has no offsetLeft)
 let clock = { pos: 0, perf: 0, speed: 1, playing: false, loop: null };
 let raf = null, lastLine = -1, lit = [];
-const PAD = 10;        // space inside each bar before the first and after the last slot
+const PAD = 10;
+const ADDED = '#1e9e57', REMOVED = 'rgba(225, 55, 45, 0.8)';   // comparing versions: added / no longer there        // space inside each bar before the first and after the last slot
 
 function send(name, body) {
   try { window.webkit.messageHandlers[name].postMessage(body); } catch (e) {}
@@ -63,7 +79,7 @@ function keyOfBar(b) { return b.notes.map(n => Math.round(n.pos * 12) + ':' + n.
 
 // one voice of one bar → tickables (+ tuplets, beams)
 function voiceNotes(notes, bpb, up) {
-  const ticks = [], tuplets = [], beams = [], opens = [];
+  const ticks = [], tuplets = [], beams = [], opens = [], ghosts = [];
   const stem = up ? VF.Stem.UP : VF.Stem.DOWN;
   const restKey = up ? 'b/4' : 'f/4';
   for (let beat = 0; beat < bpb; beat++) {
@@ -78,12 +94,25 @@ function voiceNotes(notes, bpb, up) {
       bySlot.get(s).push(n);
     }
     const group = [];
-    const mk = (pieces, dur, at) => {
+    const mk = (ns, dur, at) => {
+      const pieces = ns.map(n => n.piece);
       const keys = [...new Set(pieces.map(p => (MAP[p] || MAP.other)[0]))];
       const note = new VF.StaveNote({ keys, duration: dur, clef: 'percussion', stemDirection: stem });
       note.__beat = at;
       if (dur.includes('d')) VF.Dot.buildAndAttach([note], { all: true });
       if (pieces.includes('hihatOpen')) opens.push(note);
+      if (ns.some(n => n.mark === 'accent')) {
+        note.addModifier(new VF.Articulation('a>').setPosition(up ? VF.Modifier.Position.ABOVE : VF.Modifier.Position.BELOW), 0);
+      }
+      if (ns.some(n => n.mark === 'ghost' && n.piece === 'snare')) ghosts.push(note);
+      // comparing versions: the heads of notes this version added are green
+      const added = new Set(ns.filter(n => n.added).map(n => (MAP[n.piece] || MAP.other)[0]));
+      if (added.size) {
+        note.getKeyProps().forEach((kp, i) => {
+          const key = keys.find(k => k.split('/')[0].toUpperCase() === kp.key && Number(k.split('/')[1]) === kp.octave);
+          if (key && added.has(key)) note.setKeyStyle(i, { fillStyle: ADDED, strokeStyle: ADDED });
+        });
+      }
       return note;
     };
     const rest = dur => new VF.StaveNote({ keys: [restKey], duration: dur + 'r', clef: 'percussion', stemDirection: stem });
@@ -94,7 +123,7 @@ function voiceNotes(notes, bpb, up) {
     if (triplet) {
       const t3 = [];
       for (let s = 0; s < 3; s++) {
-        const ps = (bySlot.get(s) || []).map(n => n.piece);
+        const ps = bySlot.get(s) || [];
         const n = ps.length ? mk(ps, '8', beat + s / 3) : rest('8');
         t3.push(n); ticks.push(n);
       }
@@ -112,13 +141,214 @@ function voiceNotes(notes, bpb, up) {
     }
     occ.forEach((s, i) => {
       const len = (i + 1 < occ.length ? occ[i + 1] : 4) - s;
-      const n = mk(bySlot.get(s).map(x => x.piece), dur[len], beat + s / 4);
+      const n = mk(bySlot.get(s), dur[len], beat + s / 4);
       ticks.push(n); group.push(n);
     });
     const beamable = group.filter(n => n.getDuration() !== 'q');
     if (beamable.length >= 2) beams.push(beamable);
   }
-  return { ticks, tuplets, beams, opens };
+  return { ticks, tuplets, beams, opens, ghosts };
+}
+
+const NAMES = { kick: 'Kick', hihatPedal: 'Hi-hat foot', snare: 'Snare', snareRim: 'Rim', tom1: 'Tom 1', tom2: 'Tom 2',
+  tom3: 'Floor tom', tom4: 'Low floor', hihatClosed: 'Hi-hat', hihatOpen: 'Open hat', ride: 'Ride', rideBell: 'Bell',
+  crash: 'Crash', crash2: 'Crash 2', splash: 'Splash', other: 'Other' };
+const ORDER = ['crash', 'crash2', 'splash', 'ride', 'rideBell', 'hihatClosed', 'hihatOpen', 'tom1', 'tom2', 'snare', 'snareRim',
+  'tom3', 'tom4', 'kick', 'hihatPedal'];
+
+function esc(s) { return String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])); }
+
+// the heading, as published charts set it: the title in a book serif, the artist under it, a fine rule and a quiet
+// lowercase colophon (drums · transcribed by …), then a small key to the drums used
+function heading(info, bars, ink, avail) {
+  const head = document.createElement('div');
+  head.className = 'head';
+  head.innerHTML = `<div class="title">${esc(info.title)}</div>
+    ${info.artist ? `<div class="artist">${esc(info.artist)}</div>` : ''}
+    <div class="rule"></div>
+    <div class="colophon">drums${info.transcriber ? ` <span class="dot">·</span> transcribed by ${esc(info.transcriber)}` : ''}</div>
+    <div class="credits"><div class="keybox"></div></div>`;
+  const used = new Set(bars.flatMap(b => b.notes.map(n => n.piece)));
+  const pieces = ORDER.filter(p => used.has(p));
+  if (pieces.length) {
+    const box = head.querySelector('.keybox');
+    box.innerHTML = '<div class="keyname">drum key</div>';
+    const holder = document.createElement('div');
+    box.appendChild(holder);
+    const step = 50, w = Math.min(step * pieces.length + 24, avail * 0.66);
+    const r = new VF.Renderer(holder, VF.Renderer.Backends.SVG);
+    r.resize(w, 96);
+    const ctx = r.getContext();
+    ctx.setFillStyle(ink); ctx.setStrokeStyle(ink);
+    const st = new VF.Stave(0, 4, w - 2, { leftBar: false });
+    st.setContext(ctx).draw();
+    const notes = pieces.map(p => new VF.StaveNote({ keys: [(MAP[p] || MAP.other)[0]], duration: 'w', clef: 'percussion' }));
+    const v = new VF.Voice({ numBeats: notes.length * 4, beatValue: 4 }).setStrict(false).addTickables(notes);
+    new VF.Formatter().joinVoices([v]).formatToStave([v], st);
+    v.draw(ctx, st);
+    // names on one line under the staff, each centred on its note; "o" over the open hat
+    ctx.save();
+    ctx.setFont('Iowan Old Style, Georgia, serif', 8.5);
+    const below = st.getYForLine(4) + 24;
+    notes.forEach((n, i) => {
+      const name = NAMES[pieces[i]] || pieces[i];
+      const cx = n.getAbsoluteX() + 6;
+      const tw = ctx.measureText ? ctx.measureText(name).width : name.length * 4.5;
+      // when neighbours would touch, every other name drops a line
+      const crowded = notes.length > 1 && (notes[1].getAbsoluteX() - notes[0].getAbsoluteX()) < 52;
+      ctx.fillText(name, cx - tw / 2, below + (crowded && i % 2 ? 11 : 0));
+      if (pieces[i] === 'hihatOpen') ctx.fillText('o', cx - 3, st.getYForLine(0) - 8);
+    });
+    ctx.restore();
+  }
+  return head;
+}
+
+// bars → items: a bar, a repeat of the previous bar (counted: 2, 3, …), or a run of empty bars (one multi-bar rest;
+// a run stops where a section starts)
+function itemsOf(bars, sections) {
+  const items = [];
+  let count = 1;
+  for (let i = 0; i < bars.length; i++) {
+    const b = bars[i];
+    if (b.notes.length === 0 && !(b.removed && b.removed.length)) {      // (a bar that lost notes stays a bar, to show them)
+      let j = i;
+      while (j + 1 < bars.length && bars[j + 1].notes.length === 0 && !bars[j + 1].state && !sections.has(bars[j + 1].index)) j++;
+      items.push({ kind: j > i ? 'rest' : 'bar', bars: bars.slice(i, j + 1) });
+      i = j; count = 1;
+      continue;
+    }
+    const prev = bars[i - 1];
+    const repeat = prev && prev.notes.length > 0 && keyOfBar(prev) === keyOfBar(b) && !b.state && !sections.has(b.index);
+    count = repeat ? count + 1 : 1;
+    items.push({ kind: repeat ? 'repeat' : 'bar', bars: [b], count });
+  }
+  return items;
+}
+
+// comparing versions: notes the other version has and this one doesn't, as faint red heads where they were
+function drawRemoved(ctx, stave, bar, bpb) {
+  if (!bar.removed || !bar.removed.length) return;
+  const usable = stave.getNoteEndX() - stave.getNoteStartX() - PAD * 2;
+  ctx.save();
+  ctx.setStrokeStyle(REMOVED); ctx.setFillStyle(REMOVED); ctx.setLineWidth(1.5);
+  for (const n of bar.removed) {
+    const m = MAP[n.piece] || MAP.other;
+    const line = new VF.StaveNote({ keys: [m[0]], duration: 'q', clef: 'percussion' }).getKeyProps()[0].line;
+    const x = stave.getNoteStartX() + PAD + (n.pos / bpb) * usable + 11, y = stave.getYForNote(line);   // centred like a head
+    ctx.beginPath();
+    if (m[0].includes('x')) { ctx.moveTo(x - 4, y - 4); ctx.lineTo(x + 4, y + 4); ctx.moveTo(x + 4, y - 4); ctx.lineTo(x - 4, y + 4); }
+    else ctx.arc(x, y, 4.5, 0, 2 * Math.PI, false);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+// a whole-bar rest, centred in the bar as engravers do
+function wholeRest() {
+  const n = new VF.StaveNote({ keys: ['b/4'], duration: 'wr', clef: 'percussion', alignCenter: true });
+  if (n.setCenterAlignment) n.setCenterAlignment(true);
+  return n;
+}
+
+// one item on a stave; with `track`, notes are recorded for the cursor
+function drawItem(ctx, svg, it, k, x, y, w, first, data, sections, track) {
+  const bpb = data.beatsPerBar || 4;
+  const b0 = it.bars[0];
+  if (track) {
+    const bg = it.bars.find(b => b.state)?.state;
+    if (bg || it.bars.some(b => b.index === data.selected)) {
+      const r = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+      r.setAttribute('x', x); r.setAttribute('y', y + 24); r.setAttribute('width', w); r.setAttribute('height', 70);
+      r.setAttribute('rx', 6);
+      r.setAttribute('fill', bg === 'pending' ? 'rgba(10,132,255,0.14)' : bg === 'trouble' ? 'rgba(255,149,0,0.18)'
+        : bg === 'diff' ? 'rgba(175,82,222,0.13)' : 'transparent');
+      if (it.bars.some(b => b.index === data.selected)) { r.setAttribute('stroke', '#0a84ff'); r.setAttribute('stroke-width', '2'); }
+      svg.insertBefore(r, svg.firstChild);
+    }
+  }
+  const stave = new VF.Stave(x, y + 10, w);
+  stave.setNumLines(5);
+  if (first) stave.addClef('percussion');
+  if (k === 0) stave.addTimeSignature(bpb + '/4');
+  if (k === 0 && data.info && data.info.bpm) stave.setTempo({ duration: 'q', bpm: Math.round(data.info.bpm) }, -26);   // above the bar numbers and rests' counts
+  if (it.last) stave.setEndBarType(VF.Barline.type.END);
+  if (track || first) stave.setMeasure(b0.index + 1);     // on paper, bar numbers start each line (as engraved)
+  stave.setContext(ctx).draw();
+  const top = stave.getYForLine(0);
+  // section mark: a boxed letter over the bar where it starts
+  const sec = sections.get(b0.index);
+  if (sec) {
+    const bx = x + (first ? 4 : 2), by = top - 44;
+    ctx.save();
+    ctx.setLineWidth(1.2);
+    const bw = 10 + 10 * sec.length;
+    ctx.rect(bx, by - (k === 0 ? 18 : 0), bw, 21); ctx.stroke();
+    ctx.setFont('Iowan Old Style, Georgia, serif', 15, 'bold'); ctx.fillText(sec, bx + 5, by + 16 - (k === 0 ? 18 : 0));
+    ctx.restore();
+  }
+  const nx = stave.getNoteStartX() + PAD, nw = stave.getNoteEndX() - stave.getNoteStartX() - PAD * 2;
+  if (track) it.bars.forEach(b => layout.push({ bar: b.index, bar0: b0.index, x: nx, w: nw, y: y + 10, span: it.bars.length }));
+
+  if (it.kind === 'rest') {
+    new VF.MultiMeasureRest(it.bars.length, { numberOfMeasures: it.bars.length }).setStave(stave).setContext(ctx).draw();
+    return;
+  }
+  if (it.kind === 'repeat') {
+    const rn = new VF.RepeatNote('1');
+    const v = new VF.Voice({ numBeats: bpb, beatValue: 4 }).setStrict(false).addTickables([rn]);
+    new VF.Formatter().joinVoices([v]).formatToStave([v], stave);
+    v.draw(ctx, stave);
+    // which time this is through the pattern, as a small number over the bar
+    ctx.save(); ctx.setFont('Arial', 10); ctx.fillText(String(it.count), x + w / 2 - 3, top - 8); ctx.restore();
+    return;
+  }
+  const hands = b0.notes.filter(n => (MAP[n.piece] || MAP.other)[1]);
+  const feet = b0.notes.filter(n => !(MAP[n.piece] || MAP.other)[1]);
+  if (hands.length === 0 && feet.length === 0) {
+    const v = new VF.Voice({ numBeats: bpb, beatValue: 4 }).setStrict(false)
+      .addTickables([wholeRest()]);
+    new VF.Formatter().joinVoices([v]).formatToStave([v], stave);
+    v.draw(ctx, stave);
+    drawRemoved(ctx, stave, b0, bpb);
+    return;
+  }
+  const up = voiceNotes(hands, bpb, true), down = voiceNotes(feet, bpb, false);
+  const v1 = new VF.Voice({ numBeats: bpb, beatValue: 4 }).setStrict(false).addTickables(up.ticks);
+  const v2 = new VF.Voice({ numBeats: bpb, beatValue: 4 }).setStrict(false).addTickables(down.ticks);
+  const beams = [...up.beams, ...down.beams].map(g => new VF.Beam(g));
+  const fmt = new VF.Formatter();
+  fmt.joinVoices([v1, v2]).formatToStave([v1, v2], stave);
+  // time-proportional spacing (as in playback-following score apps): each note sits at its moment in the bar, so
+  // a cursor moving at constant speed passes exactly over the notes
+  const tcs = fmt.getTickContexts();
+  const barTicks = bpb * VF.RESOLUTION / 4;
+  const usable = stave.getNoteEndX() - stave.getNoteStartX() - PAD * 2;
+  for (const tick of tcs.list) tcs.map[tick].setX(PAD + (Number(tick) / barTicks) * usable);
+  v1.draw(ctx, stave); v2.draw(ctx, stave);
+  if (track) {
+    for (const n of [...up.ticks, ...down.ticks]) {
+      if (n.__beat === undefined) continue;
+      const e = n.getSVGElement ? n.getSVGElement() : null;
+      events.push({ beat: b0.index * bpb + n.__beat, x: n.getAbsoluteX() + 5, el: e });
+    }
+  }
+  beams.forEach(bm => bm.setContext(ctx).draw());
+  [...up.tuplets, ...down.tuplets].forEach(t => t.setContext(ctx).draw());
+  drawRemoved(ctx, stave, b0, bpb);
+  ctx.save();
+  // open hi-hat: a small "o" above
+  ctx.setFont('Arial', 11);
+  up.opens.forEach(n => ctx.fillText('o', n.getAbsoluteX() + 2, top - 14));
+  // ghost notes: the snare head in parentheses
+  ctx.setFont('Arial', 15);
+  up.ghosts.forEach(n => {
+    const i = n.getKeyProps().findIndex(kp => kp.key === 'C' && kp.octave === 5);
+    if (i < 0) return;
+    const hx = n.getNoteHeadBeginX(), hy = n.getYs()[i];
+    ctx.fillText('(', hx - 6, hy + 5); ctx.fillText(')', hx + 11, hy + 5);
+  });
+  ctx.restore();
 }
 
 function render(data) {
@@ -131,111 +361,32 @@ function render(data) {
   lit = [];
   if (!data || !data.bars || data.bars.length === 0) {
     el.innerHTML = '<div class="empty">No chart yet.</div>';
-    return;
+    return 0;
   }
-  const bpb = data.beatsPerBar || 4;
+  const print = data.print;
+  document.body.classList.toggle('print', !!print);
+  const ink = print ? '#000' : INK;
+  const sections = new Map((data.sections || []).map((b, i) => [b, i < 26 ? String.fromCharCode(65 + i) : 'S' + (i + 1)]));
+  const items = itemsOf(data.bars, sections);
+  if (items.length) items[items.length - 1].last = true;
+  const lineH = 140;
+  if (print) return renderPages(el, data, items, sections, ink, lineH);
+
   const width = Math.max(320, (data.width || document.body.clientWidth) - 24);
+  if (data.info) el.appendChild(heading(data.info, data.bars, ink, width));
   const perLine = Math.max(2, Math.min(6, Math.floor(width / 230)));
-  const lineH = 120;
-
-  // group bars into items: a bar, a repeat of the previous bar, or a run of empty bars
-  const items = [];
-  for (let i = 0; i < data.bars.length; i++) {
-    const b = data.bars[i];
-    if (b.notes.length === 0) {
-      let j = i;
-      while (j + 1 < data.bars.length && data.bars[j + 1].notes.length === 0 && !data.bars[j + 1].state) j++;
-      items.push({ kind: j > i ? 'rest' : 'bar', bars: data.bars.slice(i, j + 1) });
-      i = j;
-      continue;
-    }
-    const prev = data.bars[i - 1];
-    const repeat = prev && prev.notes.length > 0 && keyOfBar(prev) === keyOfBar(b) && !b.state;
-    items.push({ kind: repeat ? 'repeat' : 'bar', bars: [b] });
-  }
-
   const lines = Math.ceil(items.length / perLine);
-  const renderer = new VF.Renderer(el, VF.Renderer.Backends.SVG);
+  const holder = document.createElement('div');
+  el.appendChild(holder);
+  const renderer = new VF.Renderer(holder, VF.Renderer.Backends.SVG);
   renderer.resize(width + 12, lines * lineH + 30);
   const ctx = renderer.getContext();
-  ctx.setFillStyle(INK); ctx.setStrokeStyle(INK);
-  const svg = el.querySelector('svg');
-
+  ctx.setFillStyle(ink); ctx.setStrokeStyle(ink);
+  const svg = holder.querySelector('svg');
   items.forEach((it, k) => {
     const line = Math.floor(k / perLine), col = k % perLine;
-    const first = col === 0;
-    const extra = 50;                                   // the first bar of a line also carries the clef
-    const w0 = (width - extra) / perLine;
-    const w = first ? w0 + extra : w0;
-    const x = 6 + (first ? 0 : extra + col * w0), y = 20 + line * lineH;
-    const b0 = it.bars[0];
-    // background for state (to review / keeps going wrong / selected)
-    const bg = it.bars.find(b => b.state)?.state;
-    if (bg || it.bars.some(b => b.index === data.selected)) {
-      const r = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
-      r.setAttribute('x', x); r.setAttribute('y', y + 14); r.setAttribute('width', w); r.setAttribute('height', 70);
-      r.setAttribute('rx', 6);
-      r.setAttribute('fill', bg === 'pending' ? 'rgba(10,132,255,0.14)' : bg === 'trouble' ? 'rgba(255,149,0,0.18)'
-        : bg === 'diff' ? 'rgba(175,82,222,0.13)' : 'transparent');
-      if (it.bars.some(b => b.index === data.selected)) { r.setAttribute('stroke', '#0a84ff'); r.setAttribute('stroke-width', '2'); }
-      svg.insertBefore(r, svg.firstChild);
-    }
-    const stave = new VF.Stave(x, y, w);
-    stave.setNumLines(5);
-    if (first) stave.addClef('percussion');
-    if (k === 0) stave.addTimeSignature(bpb + '/4');
-    stave.setMeasure(b0.index + 1);
-    stave.setContext(ctx).draw();
-    const nx = stave.getNoteStartX() + PAD, nw = stave.getNoteEndX() - stave.getNoteStartX() - PAD * 2;
-    it.bars.forEach(b => layout.push({ bar: b.index, bar0: b0.index, x: nx, w: nw, y, span: it.bars.length }));
-
-    if (it.kind === 'rest') {
-      new VF.MultiMeasureRest(it.bars.length, { numberOfMeasures: it.bars.length }).setStave(stave).setContext(ctx).draw();
-      return;
-    }
-    if (it.kind === 'repeat') {
-      const rn = new VF.RepeatNote('1');
-      const v = new VF.Voice({ numBeats: bpb, beatValue: 4 }).setStrict(false).addTickables([rn]);
-      new VF.Formatter().joinVoices([v]).formatToStave([v], stave);
-      v.draw(ctx, stave);
-      return;
-    }
-    const hands = b0.notes.filter(n => (MAP[n.piece] || MAP.other)[1]);
-    const feet = b0.notes.filter(n => !(MAP[n.piece] || MAP.other)[1]);
-    if (hands.length === 0 && feet.length === 0) {
-      const v = new VF.Voice({ numBeats: bpb, beatValue: 4 }).setStrict(false)
-        .addTickables([new VF.StaveNote({ keys: ['b/4'], duration: 'wr', clef: 'percussion' })]);
-      new VF.Formatter().joinVoices([v]).formatToStave([v], stave);
-      v.draw(ctx, stave);
-      return;
-    }
-    const up = voiceNotes(hands, bpb, true), down = voiceNotes(feet, bpb, false);
-    const v1 = new VF.Voice({ numBeats: bpb, beatValue: 4 }).setStrict(false).addTickables(up.ticks);
-    const v2 = new VF.Voice({ numBeats: bpb, beatValue: 4 }).setStrict(false).addTickables(down.ticks);
-    const beams = [...up.beams, ...down.beams].map(g => new VF.Beam(g));
-    const fmt = new VF.Formatter();
-    fmt.joinVoices([v1, v2]).formatToStave([v1, v2], stave);
-    // time-proportional spacing (as in playback-following score apps): each note sits at its moment in the bar, so
-    // a cursor moving at constant speed passes exactly over the notes
-    const tcs = fmt.getTickContexts();
-    const barTicks = bpb * VF.RESOLUTION / 4;
-    const usable = stave.getNoteEndX() - stave.getNoteStartX() - PAD * 2;
-    for (const tick of tcs.list) {
-      const tc = tcs.map[tick];
-      tc.setX(PAD + (Number(tick) / barTicks) * usable);
-    }
-    v1.draw(ctx, stave); v2.draw(ctx, stave);
-    for (const n of [...up.ticks, ...down.ticks]) {
-      if (n.__beat === undefined) continue;
-      const e = n.getSVGElement ? n.getSVGElement() : null;
-      events.push({ beat: b0.index * bpb + n.__beat, x: n.getAbsoluteX() + 5, el: e });
-    }
-    beams.forEach(bm => bm.setContext(ctx).draw());
-    [...up.tuplets, ...down.tuplets].forEach(t => t.setContext(ctx).draw());
-    // open hi-hat: a small "o" above
-    up.opens.forEach(n => {
-      ctx.save(); ctx.setFont('Arial', 11); ctx.fillText('o', n.getAbsoluteX() + 2, stave.getYForLine(0) - 14); ctx.restore();
-    });
+    const { x, w, first } = slot(col, perLine, width);
+    drawItem(ctx, svg, it, k, x, 20 + line * lineH, w, first, data, sections, true);
   });
 
   // click → bar
@@ -260,10 +411,79 @@ function render(data) {
   el.appendChild(cursor);
   const sr = svg.getBoundingClientRect(), er = el.getBoundingClientRect();
   svgDx = sr.left - er.left; svgDy = sr.top - er.top;
+  scoreTop = er.top + window.scrollY;
   barMark = null;
   lastLine = -1;
   window.scrollTo(0, keepScroll);
   draw();
+  return 1;
+}
+
+// where the col-th item of a line goes (the first one also carries the clef)
+function slot(col, perLine, width) {
+  const extra = 50;
+  const w0 = (width - extra) / perLine;
+  return { x: 6 + (col === 0 ? 0 : extra + col * w0), w: col === 0 ? w0 + extra : w0, first: col === 0 };
+}
+
+// Pages for print: fixed-size page boxes (Swift turns each into a PDF page), four bars to a line, the heading on
+// page 1, "title · page n of N" at the foot of each. Returns the number of pages.
+function renderPages(el, data, items, sections, ink, lineH) {
+  const P = data.print, m = P.margin;
+  const width = P.pageWidth - 2 * m;
+  const perLine = 4;
+  const lines = [];
+  for (let k = 0; k < items.length; k += perLine) lines.push(items.slice(k, k + perLine).map((it, i) => ({ it, k: k + i })));
+  const footH = 28;
+  const pages = [];
+  let page = null, room = 0;
+  const newPage = () => {
+    page = document.createElement('div');
+    page.className = 'page';
+    page.style.width = P.pageWidth + 'px'; page.style.height = P.pageHeight + 'px';
+    const inner = document.createElement('div');
+    inner.className = 'inner';
+    inner.style.padding = m + 'px';
+    page.appendChild(inner);
+    el.appendChild(page);
+    pages.push(page);
+    if (pages.length === 1 && data.info) inner.appendChild(heading(data.info, data.bars, ink, width));
+    room = P.pageHeight - 2 * m - footH - inner.offsetHeight + 2 * m;
+  };
+  newPage();
+  const drawLine = line => {
+    const holder = document.createElement('div');
+    holder.className = 'system';
+    page.firstChild.appendChild(holder);
+    const r = new VF.Renderer(holder, VF.Renderer.Backends.SVG);
+    r.resize(width + 12, lineH);
+    const ctx = r.getContext();
+    ctx.setFillStyle(ink); ctx.setStrokeStyle(ink);
+    const svg = holder.querySelector('svg');
+    line.forEach(({ it, k }, col) => {
+      const { x, w, first } = slot(col, perLine, width);
+      drawItem(ctx, svg, it, k, x, 20, w, first, data, sections, false);
+    });
+    return holder;
+  };
+  // fill each page as far as it goes (measured, not estimated); a line that doesn't fit starts the next page
+  for (const line of lines) {
+    const h = drawLine(line);
+    if (h.offsetTop + h.offsetHeight > P.pageHeight - m / 2 - footH && page.firstChild.children.length > 1) {   // the foot sits in the bottom margin
+      h.remove();
+      newPage();
+      drawLine(line);
+    }
+  }
+  const title = data.info ? data.info.title : '';
+  pages.forEach((p, i) => {
+    const f = document.createElement('div');
+    f.className = 'foot';
+    f.style.left = m + 'px'; f.style.right = m + 'px'; f.style.bottom = (m / 2) + 'px';
+    f.innerHTML = `<span class="run">${i > 0 ? esc(title) : ''}</span><span>${i + 1}</span>`;
+    p.appendChild(f);
+  });
+  return pages.length;
 }
 
 // beat → x for each line of music: the bar edges and every drawn note, joined by a monotone cubic
@@ -386,8 +606,9 @@ function draw() {
   }
   // while playing, the line being played stays in view (a third of the way down); paused, the page is yours
   if (clock.playing) {
-    const top = Math.max(0, L.y - window.innerHeight / 3);
-    const offscreen = L.y < window.scrollY || L.y + 100 > window.scrollY + window.innerHeight;
+    const ay = scoreTop + svgDy + L.y;                 // the line's y on the page (the heading sits above the score)
+    const top = Math.max(0, ay - window.innerHeight / 3);
+    const offscreen = ay < window.scrollY || ay + 100 > window.scrollY + window.innerHeight;
     if (L.y !== lastLine || (offscreen && performance.now() - userScrolled > 400)) {
       lastLine = L.y;
       if (Math.abs(top - window.scrollY) > 40) window.scrollTo({ top, behavior: 'smooth' });

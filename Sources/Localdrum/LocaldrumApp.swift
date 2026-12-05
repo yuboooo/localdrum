@@ -9,7 +9,7 @@ struct LocaldrumApp: App {
         WindowGroup("localdrum") {
             ContentView()
                 .environment(model)
-                .frame(minWidth: 960, minHeight: 640)
+                .frame(minWidth: 1000, minHeight: 640)
         }
         .defaultSize(width: 1280, height: 820)
         .windowToolbarStyle(.unified)

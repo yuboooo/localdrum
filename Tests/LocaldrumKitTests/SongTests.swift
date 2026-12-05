@@ -76,11 +76,12 @@ func songTake(bars: Int = 8, offset: Double = 10, jitterMs: Double = 2, skipKick
     #expect(try folder.song().myVersion == 2)
     #expect(folder.currentChart()?.notes == songBefore)
 
-    // revert keeps history growing
+    // choosing a version points at it; versions stay as they are
     _ = try SongLibrary.accept([], in: folder)
     let r = try #require(try SongLibrary.revert(to: 1, in: folder))
-    #expect(r.version == 2 && r.parent == 1)
-    #expect(folder.versions() == [1, 2])
+    #expect(r.version == 1)
+    #expect(try folder.song().currentVersion == 1)
+    #expect(folder.versions() == [1])
     try? FileManager.default.removeItem(at: root)
 }
 
@@ -272,5 +273,59 @@ func songTake(bars: Int = 8, offset: Double = 10, jitterMs: Double = 2, skipKick
     let (notes, report) = try #require(TakeCorrection.notes(t, song: song, chart: chart, reference: ref))
     #expect(abs(report.shiftMs - 250) < 10)
     #expect(Set(notes.map(\.key)) == Set(chart.notes.filter { $0.pos >= notes.first!.pos - 1e-6 && $0.pos <= notes.last!.pos + 1e-6 }.map(\.key)))
+    try? FileManager.default.removeItem(at: root)
+}
+
+@Test func aRecordingIsCompleteOnlyWithoutAnyGap() {
+    var a = AudioChart(duration: 60)
+    a.add(from: 0, to: 30, notes: [], method: nil, seam: 0.02)
+    a.add(from: 30.01, to: 56.4, notes: [], method: nil, seam: 0.02)          // a 10 ms seam: continuous
+    #expect(a.covered.count == 1)
+    #expect(!a.coversWithoutGaps(to: 60))                                      // the last 3.6 s are missing
+    #expect(a.gaps().count == 1 && abs(a.gaps()[0].lowerBound - 56.4) < 1e-9)
+    #expect(a.coversWithoutGaps(to: 56.4))                                     // …unless the song really ended there
+    a.add(from: 40, to: 40.5, notes: [], method: nil, seam: 0.02)
+    var b = AudioChart(duration: 60)
+    b.add(from: 0, to: 20, notes: [], method: nil, seam: 0.02)
+    b.add(from: 20.2, to: 60, notes: [], method: nil, seam: 0.02)              // a 0.2 s hole: not complete
+    #expect(!b.coversWithoutGaps(to: 60) && b.gaps().count == 1)
+}
+
+@Test func chartingAgainMakesAVersionToPick() throws {
+    let root = FileManager.default.temporaryDirectory.appending(path: "ld-remake-\(UUID().uuidString)")
+    let ref = SongRef(id: "spotify:track:REMAKE1", title: "Remake Song", artist: "X", duration: 40, segments: [])
+    let folder = try SongLibrary.folder(for: ref, root: root)
+    let (hits, _) = groove(bars: 20, period: { _ in 0.5 }, jitterMs: 3)
+    let notes = hits.map { AudioNote(t: $0.t, piece: $0.piece, velocity: $0.velocity, confidence: 0.8) }
+    try SongLibrary.addAudio(from: 0, to: 40, notes: notes, method: "test", in: folder)
+    #expect(try folder.song().currentVersion == 1)
+    // charted again (with the last bars dropped): v2 exists, v1 stays in use, the old analysis is kept
+    let v = try SongLibrary.remakeChart(notes: notes.filter { $0.t < 30 }, method: "test", in: folder).version
+    #expect(v == 2 && folder.versions() == [1, 2])
+    #expect(try folder.song().currentVersion == 1)
+    #expect(folder.chart(2)?.parent == 1 && folder.chart(2)!.notes.count < folder.chart(1)!.notes.count)
+    let legacy = (try? FileManager.default.contentsOfDirectory(atPath: folder.url.appending(path: "_legacy").path)) ?? []
+    #expect(legacy.contains { $0.hasPrefix("audio-") })
+    // picking a version only points at it: back and forth, nothing copied, nothing lost
+    _ = try SongLibrary.revert(to: 2, in: folder)
+    #expect(try folder.song().currentVersion == 2 && folder.versions() == [1, 2])
+    _ = try SongLibrary.revert(to: 1, in: folder)
+    #expect(try folder.song().currentVersion == 1 && folder.versions() == [1, 2])
+    try? FileManager.default.removeItem(at: root)
+}
+
+@Test func aLateRecordingIsLinedUpBeforeChartingAgain() throws {
+    let root = FileManager.default.temporaryDirectory.appending(path: "ld-lag-\(UUID().uuidString)")
+    let ref = SongRef(id: "spotify:track:LAG1", title: "Lag Song", artist: "X", duration: 40, segments: [])
+    let folder = try SongLibrary.folder(for: ref, root: root)
+    let (hits, _) = groove(bars: 20, period: { _ in 0.5 }, jitterMs: 3)
+    let notes = hits.map { AudioNote(t: $0.t, piece: $0.piece, velocity: $0.velocity, confidence: 0.8) }
+    try SongLibrary.addAudio(from: 0, to: 40, notes: notes, method: "test", in: folder)
+    // recorded again, 120 ms late on the song's timeline (a third of a beat at 160 BPM: triplets everywhere)
+    let late = notes.map { n -> AudioNote in var n = n; n.t += 0.12; return n }
+    let r = try SongLibrary.remakeChart(notes: late, method: "test", in: folder)
+    #expect(abs(r.lag - 0.12) < 0.006)
+    let same = Set(folder.chart(1)!.notes.map(\.key)).intersection(folder.chart(r.version)!.notes.map(\.key)).count
+    #expect(Double(same) / Double(folder.chart(1)!.notes.count) > 0.95)      // the same chart, not shifted
     try? FileManager.default.removeItem(at: root)
 }

@@ -25,12 +25,15 @@ public struct Chart: Codable, Sendable {
     /// what made this version, in words: "first take 2026-01-01-120000", "accepted bars 9, 10", "reverted to v2"
     public var message: String
     public var notes: [ChartNote]
+    /// made from the song's audio: which of its recordings (Recording 1, 2, …; see `SongFolder.recordings()`)
+    public var recording: Int?
 
-    public init(version: Int, parent: Int?, createdAt: Date = Date(), message: String, notes: [ChartNote]) {
+    public init(version: Int, parent: Int?, createdAt: Date = Date(), message: String, notes: [ChartNote], recording: Int? = nil) {
         self.version = version
         self.parent = parent
         self.createdAt = createdAt
         self.message = message
+        self.recording = recording
         self.notes = notes.sorted { ($0.pos, $0.piece.rawValue) < ($1.pos, $1.piece.rawValue) }
     }
 
