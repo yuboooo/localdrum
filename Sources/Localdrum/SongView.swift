@@ -88,6 +88,10 @@ struct SongView: View {
                 try? await Task.sleep(for: .seconds(1))
             }
         }
+        .onChange(of: sourceSelection) {
+            preview = nil
+            tab = "chart"
+        }
         .fileImporter(isPresented: $pickFile, allowedContentTypes: [.audio]) { r in
             if case let .success(url) = r {
                 let ok = url.startAccessingSecurityScopedResource()
@@ -358,7 +362,7 @@ struct SongView: View {
     // MARK: chart
 
     private func chartPicker(_ d: SongData) -> some View {
-        Picker("Chart", selection: Binding(get: { sourceSelection }, set: selectChart)) {
+        Picker("Chart", selection: $sourceSelection) {
             Text("Song's chart").tag(ChartSource.song)
             Text("My chart").tag(ChartSource.mine).disabled(d.myChart == nil)
             if !d.takes.isEmpty {
