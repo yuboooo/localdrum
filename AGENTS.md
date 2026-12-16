@@ -94,6 +94,12 @@
 - Commit completed source changes locally in Git. Keep only one installed Mac app at
   `~/Applications/localdrum.app` and remove temporary app copies after a successful update.
   Use Git history for previous versions.
+- Use the Mac build script's default local signing. Set `LOCALDRUM_SIGN_IDENTITY` only for an explicitly
+  chosen certificate. After installing, verify a fresh launch from the installed bundle and confirm it is still
+  present before reporting success. If macOS refuses to launch it or the bundle disappears, assess the signed
+  build with `spctl --assess --type execute --verbose=4` and inspect the launch log for `dev.localdrum.app`.
+  A revoked certificate can pass `codesign --verify` and appear valid in the keychain. Rebuild from source with
+  default local signing if the certificate is revoked.
 
 ```bash
 swift test

@@ -157,3 +157,12 @@ which grade's pieces and tempos the evidence matches. No grade without evidence.
 - Never delete or overwrite anything in the library; the player's files you may edit (append, correct with dates).
 - Facts from the data or a cited source; say when you're unsure.
 - Reply briefly, in the player's language.
+
+## Mac app updates
+
+- Follow the source repository's `AGENTS.md` for build and install. Use the default local signing and verify
+  that the installed bundle opens in a fresh process before saying the update is ready.
+- If the app disappears after a failed launch, check macOS launch logs and the build's signing assessment
+  (`spctl --assess --type execute --verbose=4`). `CSSMERR_TP_CERT_REVOKED` means the signing certificate
+  was revoked even if the bundle's files pass `codesign --verify`. Rebuild the current version from source
+  with the default local signing.

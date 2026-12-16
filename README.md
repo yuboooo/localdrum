@@ -149,6 +149,10 @@ Needs macOS 26+, Apple Silicon and Xcode (Swift 6).
 git clone <this repository> localdrum && cd localdrum
 scripts/build.sh --install      # → ~/Applications/localdrum.app, and the `localdrum` command in ~/.local/bin
 ```
+
+The Mac build uses ad hoc signing for local use. macOS may ask for permissions again after a rebuild.
+To use a specific signing certificate, set `LOCALDRUM_SIGN_IDENTITY`. The build checks that certificate
+and its revocation status before replacing an installed copy.
 Open localdrum, plug in your kit, press **Space** (metronome) or switch to **Free play** and just play.
 
 Charts from songs need a one-time setup of the chart maker (about 1 GB: Demucs, PyTorch, librosa and ADTOF, in

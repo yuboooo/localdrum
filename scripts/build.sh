@@ -60,14 +60,26 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>NSMicrophoneUsageDescription</key><string>localdrum records sound with the video of your playing.</string>
 </dict></plist>
 PLIST
-# Sign with your Apple Development certificate if you have one (LOCALDRUM_SIGN_IDENTITY to choose), else ad hoc.
-# A stable signature matters: macOS ties permissions (camera, System Audio Recording, …) to it, and an ad-hoc
-# signature changes with every build, so each build would ask again — or silently not get the sound.
-IDENTITY="${LOCALDRUM_SIGN_IDENTITY:-$(security find-identity -p codesigning -v 2>/dev/null | grep -m1 'Apple Development' | awk '{print $2}')}"
-if ! codesign --force --sign "${IDENTITY:--}" "$APP"; then
-  codesign --force --sign - "$APP"
-fi
+# Sign for local use by default. A certificate must be selected explicitly because a revoked
+# Apple Development identity can still appear in the local keychain's list of valid identities.
+IDENTITY="${LOCALDRUM_SIGN_IDENTITY:--}"
+codesign --force --sign "$IDENTITY" "$APP"
 codesign --verify --deep --strict "$APP"
+if [[ "$IDENTITY" != "-" ]]; then
+  (
+    cert_dir=$(mktemp -d "${TMPDIR:-/tmp}/localdrum-signing.XXXXXXXX")
+    trap 'rm -rf -- "$cert_dir"' EXIT
+    codesign --display --extract-certificates="$cert_dir/cert" "$APP"
+    cert_args=()
+    for cert_file in "$cert_dir"/cert*(N); do
+      cert_args+=(-c "$cert_file")
+    done
+    if (( ${#cert_args} == 0 )) || ! security verify-cert -p codeSign -R ocsp -R require "${cert_args[@]}"; then
+      echo "Could not verify the selected signing certificate. Use a valid identity or omit LOCALDRUM_SIGN_IDENTITY for a local build." >&2
+      exit 1
+    fi
+  )
+fi
 echo "built $PWD/$APP"
 if [[ "$1" == "--install" ]]; then
   mkdir -p ~/Applications
