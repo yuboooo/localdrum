@@ -59,8 +59,14 @@ const MAP = {
   crash:       ['a/5/x2', true],
   crash2:      ['b/5/x2', true],
   splash:      ['a/5/x2', true],
+  crossStick:  ['c/5/x3', true],
+  china:       ['b/5/x3', true],
+  cowbell:     ['e/5/t2', true],
   other:       ['c/5', true],
 };
+// note values by length in sixteenths (longest first), for splitting a length into written values
+const VALUES = [[16, 'w'], [12, 'hd'], [8, 'h'], [6, 'qd'], [4, 'q'], [3, '8d'], [2, '8'], [1, '16']];
+function split(n) { const out = []; while (n > 0) { const v = VALUES.find(v => v[0] <= n); if (!v) break; out.push(v); n -= v[0]; } return out; }
 
 let state = null;      // last data
 let layout = [];       // per bar: {x, w, y, bar, span}
@@ -77,34 +83,62 @@ function send(name, body) {
 
 function keyOfBar(b) { return b.notes.map(n => Math.round(n.pos * 12) + ':' + n.piece).sort().join(','); }
 
-// one voice of one bar → tickables (+ tuplets, beams)
-function voiceNotes(notes, bpb, up) {
-  const ticks = [], tuplets = [], beams = [], opens = [], ghosts = [];
+// one voice of one bar → tickables (+ tuplets, beams, and what's drawn by hand: open / half-open hats, ghost
+// parentheses, buzz z's, sticking). Beat groups: quarters in x/4; eighths grouped in x/8 (3+3 in 6/8, 2+2+3 in 7/8).
+function voiceNotes(notes, bar, up) {
+  const ticks = [], tuplets = [], beams = [], opens = [], halfOpens = [], ghosts = [], buzzes = [], stickings = [], chokes = [];
   const stem = up ? VF.Stem.UP : VF.Stem.DOWN;
   const restKey = up ? 'b/4' : 'f/4';
-  for (let beat = 0; beat < bpb; beat++) {
-    const inBeat = notes.filter(n => n.pos >= beat - 1e-6 && n.pos < beat + 1 - 1e-6);
-    const fr = n => n.pos - beat;
-    const triplet = inBeat.some(n => Math.abs(fr(n) * 4 - Math.round(fr(n) * 4)) > 0.05);
-    const slots = triplet ? 3 : 4;
+  const groups = bar.groups && bar.groups.length ? bar.groups : Array(bar.len || 4).fill(1);
+  const ART = { 'accent': 'a>', 'strong-accent': 'a^', 'staccato': 'a.', 'tenuto': 'a-', 'stopped': 'a+' };
+  const rest = dur => new VF.StaveNote({ keys: [restKey], duration: dur + 'r', clef: 'percussion', stemDirection: stem });
+  const filler = dur => up ? rest(dur) : new VF.GhostNote({ duration: dur });
+  let g0 = 0;
+  for (const glen of groups) {
+    const inBeat = notes.filter(n => n.pos >= g0 - 1e-6 && n.pos < g0 + glen - 1e-6);
+    const fr = n => n.pos - g0;
+    const triplet = Math.abs(glen - 1) < 1e-6 && inBeat.some(n => Math.abs(fr(n) * 4 - Math.round(fr(n) * 4)) > 0.05);
+    const slots = triplet ? 3 : Math.round(glen * 4);
     const bySlot = new Map();
     for (const n of inBeat) {
-      const s = Math.min(slots - 1, Math.round(fr(n) * slots));
+      const s = Math.min(slots - 1, Math.round(fr(n) * (triplet ? 3 : 4)));
       if (!bySlot.has(s)) bySlot.set(s, []);
       bySlot.get(s).push(n);
     }
     const group = [];
+    const at0 = g0;
     const mk = (ns, dur, at) => {
       const pieces = ns.map(n => n.piece);
       const keys = [...new Set(pieces.map(p => (MAP[p] || MAP.other)[0]))];
       const note = new VF.StaveNote({ keys, duration: dur, clef: 'percussion', stemDirection: stem });
       note.__beat = at;
       if (dur.includes('d')) VF.Dot.buildAndAttach([note], { all: true });
-      if (pieces.includes('hihatOpen')) opens.push(note);
-      if (ns.some(n => n.mark === 'accent')) {
-        note.addModifier(new VF.Articulation('a>').setPosition(up ? VF.Modifier.Position.ABOVE : VF.Modifier.Position.BELOW), 0);
+      const marks = new Set(ns.flatMap(n => (n.marks || [])).concat(ns.map(n => n.mark).filter(Boolean)));
+      if (pieces.includes('hihatOpen') || marks.has('open')) opens.push(note);
+      if (marks.has('half-muted')) halfOpens.push(note);
+      if (marks.has('choke')) chokes.push(note);
+      const pos = up ? VF.Modifier.Position.ABOVE : VF.Modifier.Position.BELOW;
+      for (const m of ['strong-accent', 'accent', 'staccato', 'tenuto', 'stopped']) {
+        if (marks.has(m) && !(m === 'accent' && marks.has('strong-accent'))) note.addModifier(new VF.Articulation(ART[m]).setPosition(pos), 0);
       }
-      if (ns.some(n => n.mark === 'ghost' && n.piece === 'snare')) ghosts.push(note);
+      if (marks.has('fermata')) note.addModifier(new VF.Articulation('a@a').setPosition(VF.Modifier.Position.ABOVE), 0);
+      // ghost notes: the ghosted heads in parentheses
+      const ghostKeys = new Set(ns.filter(n => n.mark === 'ghost' || (n.marks || []).includes('ghost')).map(n => (MAP[n.piece] || MAP.other)[0]));
+      if (ghostKeys.size) ghosts.push({ note, keys: [...ghostKeys] });
+      // rolls: slashes through the stem (buzz: three, with a z)
+      const tr = ns.map(n => n.tremolo).find(t => t !== undefined && t !== null);
+      if (tr !== undefined) { note.addModifier(new VF.Tremolo(tr === 0 ? 3 : Math.min(4, tr)), 0); if (tr === 0) buzzes.push(note); }
+      // flams / drags / ruffs: grace notes before, the flam's slashed
+      const gr = Math.max(0, ...ns.map(n => n.grace || 0));
+      if (gr > 0 && VF.GraceNote) {
+        const gn = [];
+        for (let i = 0; i < Math.min(4, gr); i++) gn.push(new VF.GraceNote({ keys: [keys[0]], duration: gr === 1 ? '8' : '16', slash: gr === 1, clef: 'percussion' }));
+        const grp = new VF.GraceNoteGroup(gn, false);
+        if (gr > 1) grp.beamNotes();
+        note.addModifier(grp, 0);
+      }
+      const st = ns.map(n => n.sticking).find(Boolean);
+      if (st) stickings.push({ note, text: st });
       // comparing versions: the heads of notes this version added are green
       const added = new Set(ns.filter(n => n.added).map(n => (MAP[n.piece] || MAP.other)[0]));
       if (added.size) {
@@ -115,46 +149,46 @@ function voiceNotes(notes, bpb, up) {
       }
       return note;
     };
-    const rest = dur => new VF.StaveNote({ keys: [restKey], duration: dur + 'r', clef: 'percussion', stemDirection: stem });
     if (bySlot.size === 0) {
-      ticks.push(up ? rest('q') : new VF.GhostNote({ duration: 'q' }));
+      for (const [, d] of split(Math.round(glen * 4))) ticks.push(filler(d));
+      g0 += glen;
       continue;
     }
     if (triplet) {
       const t3 = [];
       for (let s = 0; s < 3; s++) {
         const ps = bySlot.get(s) || [];
-        const n = ps.length ? mk(ps, '8', beat + s / 3) : rest('8');
+        const n = ps.length ? mk(ps, '8', at0 + s / 3) : rest('8');
         t3.push(n); ticks.push(n);
       }
-      tuplets.push(new VF.Tuplet(t3, { numNotes: 3, notesOccupied: 2 }));
+      tuplets.push(new VF.Tuplet(t3, { numNotes: 3, notesOccupied: 2, location: up ? 1 : -1 }));   // feet: under the staff, so hands and feet never stack two brackets
       if (t3.filter(n => !n.isRest()).length >= 2) beams.push(t3.filter(n => !n.isRest()));
+      g0 += glen;
       continue;
     }
-    // straight sixteenths: each note lasts until the next one (or the end of the beat)
+    // straight sixteenths: each note lasts until the next one (or the end of the group); longer than one value: the
+    // note, then rests
     const occ = [...bySlot.keys()].sort((a, b) => a - b);
-    const dur = { 1: '16', 2: '8', 3: '8d', 4: 'q' };
-    if (occ[0] > 0) {                                  // leading rest
-      if (occ[0] === 1) ticks.push(rest('16'));
-      else if (occ[0] === 2) ticks.push(rest('8'));
-      else { ticks.push(rest('8')); ticks.push(rest('16')); }
-    }
+    for (const [, d] of split(occ[0])) ticks.push(filler(d));                  // leading rest
     occ.forEach((s, i) => {
-      const len = (i + 1 < occ.length ? occ[i + 1] : 4) - s;
-      const n = mk(bySlot.get(s), dur[len], beat + s / 4);
+      const len = (i + 1 < occ.length ? occ[i + 1] : slots) - s;
+      const parts = split(len);
+      const n = mk(bySlot.get(s), parts[0][1], at0 + s / 4);
       ticks.push(n); group.push(n);
+      for (const [, d] of parts.slice(1)) ticks.push(filler(d));
     });
-    const beamable = group.filter(n => n.getDuration() !== 'q');
+    const beamable = group.filter(n => !['q', 'h', 'w'].includes(n.getDuration()));      // (getDuration has no dot)
     if (beamable.length >= 2) beams.push(beamable);
+    g0 += glen;
   }
-  return { ticks, tuplets, beams, opens, ghosts };
+  return { ticks, tuplets, beams, opens, halfOpens, ghosts, buzzes, stickings, chokes };
 }
 
 const NAMES = { kick: 'Kick', hihatPedal: 'Hi-hat foot', snare: 'Snare', snareRim: 'Rim', tom1: 'Tom 1', tom2: 'Tom 2',
   tom3: 'Floor tom', tom4: 'Low floor', hihatClosed: 'Hi-hat', hihatOpen: 'Open hat', ride: 'Ride', rideBell: 'Bell',
-  crash: 'Crash', crash2: 'Crash 2', splash: 'Splash', other: 'Other' };
-const ORDER = ['crash', 'crash2', 'splash', 'ride', 'rideBell', 'hihatClosed', 'hihatOpen', 'tom1', 'tom2', 'snare', 'snareRim',
-  'tom3', 'tom4', 'kick', 'hihatPedal'];
+  crash: 'Crash', crash2: 'Crash 2', splash: 'Splash', crossStick: 'Cross-stick', china: 'China', cowbell: 'Cowbell', other: 'Other' };
+const ORDER = ['china', 'crash', 'crash2', 'splash', 'ride', 'rideBell', 'hihatClosed', 'hihatOpen', 'cowbell', 'tom1', 'tom2', 'snare',
+  'snareRim', 'crossStick', 'tom3', 'tom4', 'kick', 'hihatPedal'];
 
 function esc(s) { return String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])); }
 
@@ -206,20 +240,22 @@ function heading(info, bars, ink, avail) {
 
 // bars → items: a bar, a repeat of the previous bar (counted: 2, 3, …), or a run of empty bars (one multi-bar rest;
 // a run stops where a section starts)
-function itemsOf(bars, sections) {
+function marked(b) { return !!(b.label || b.time || b.tempo || (b.dirs && b.dirs.length)); }
+function itemsOf(bars) {
   const items = [];
   let count = 1;
   for (let i = 0; i < bars.length; i++) {
     const b = bars[i];
     if (b.notes.length === 0 && !(b.removed && b.removed.length)) {      // (a bar that lost notes stays a bar, to show them)
       let j = i;
-      while (j + 1 < bars.length && bars[j + 1].notes.length === 0 && !bars[j + 1].state && !sections.has(bars[j + 1].index)) j++;
+      while (j + 1 < bars.length && bars[j + 1].notes.length === 0 && !bars[j + 1].state && !marked(bars[j + 1]) && bars[j + 1].len === b.len) j++;
       items.push({ kind: j > i ? 'rest' : 'bar', bars: bars.slice(i, j + 1) });
       i = j; count = 1;
       continue;
     }
     const prev = bars[i - 1];
-    const repeat = prev && prev.notes.length > 0 && keyOfBar(prev) === keyOfBar(b) && !b.state && !sections.has(b.index);
+    const repeat = prev && prev.notes.length > 0 && keyOfBar(prev) === keyOfBar(b) && !b.state && !marked(b) && prev.len === b.len
+      && !b.notes.some(n => n.sticking || n.grace || n.tremolo !== undefined || (n.marks && n.marks.length));
     count = repeat ? count + 1 : 1;
     items.push({ kind: repeat ? 'repeat' : 'bar', bars: [b], count });
   }
@@ -227,7 +263,8 @@ function itemsOf(bars, sections) {
 }
 
 // comparing versions: notes the other version has and this one doesn't, as faint red heads where they were
-function drawRemoved(ctx, stave, bar, bpb) {
+function drawRemoved(ctx, stave, bar) {
+  const bpb = bar.len || 4;
   if (!bar.removed || !bar.removed.length) return;
   const usable = stave.getNoteEndX() - stave.getNoteStartX() - PAD * 2;
   ctx.save();
@@ -252,9 +289,10 @@ function wholeRest() {
 }
 
 // one item on a stave; with `track`, notes are recorded for the cursor
-function drawItem(ctx, svg, it, k, x, y, w, first, data, sections, track) {
-  const bpb = data.beatsPerBar || 4;
+let wedge = null;      // a hairpin still open from an earlier bar: 'crescendo' / 'diminuendo'
+function drawItem(ctx, svg, it, k, x, y, w, first, data, track) {
   const b0 = it.bars[0];
+  const bpb = b0.len || data.beatsPerBar || 4;
   if (track) {
     const bg = it.bars.find(b => b.state)?.state;
     if (bg || it.bars.some(b => b.index === data.selected)) {
@@ -270,16 +308,22 @@ function drawItem(ctx, svg, it, k, x, y, w, first, data, sections, track) {
   const stave = new VF.Stave(x, y + 10, w);
   stave.setNumLines(5);
   if (first) stave.addClef('percussion');
-  if (k === 0) stave.addTimeSignature(bpb + '/4');
-  if (k === 0 && data.info && data.info.bpm) stave.setTempo({ duration: 'q', bpm: Math.round(data.info.bpm) }, -26);   // above the bar numbers and rests' counts
+  if (k === 0 || b0.time) stave.addTimeSignature((b0.num || bpb) + '/' + (b0.den || 4));
+  const tempo = b0.tempo || (k === 0 && data.info && data.info.bpm ? Math.round(data.info.bpm) : null);
+  if (tempo) {
+    stave.setTempo({ duration: 'q', bpm: Math.round(tempo) }, -26);   // above the bar numbers and rests' counts
+    // a rehearsal mark at the same bar: the tempo goes to its right
+    const tm = b0.label && k !== 0 && stave.getModifiers().find(m => VF.StaveTempo && m instanceof VF.StaveTempo);
+    if (tm && tm.setShiftX) tm.setShiftX(10 + 10 * b0.label.length);
+  }
   if (it.last) stave.setEndBarType(VF.Barline.type.END);
   if (track || first) stave.setMeasure(b0.index + 1);     // on paper, bar numbers start each line (as engraved)
   stave.setContext(ctx).draw();
   const top = stave.getYForLine(0);
   // section mark: a boxed letter over the bar where it starts
-  const sec = sections.get(b0.index);
+  const sec = b0.label;
   if (sec) {
-    const bx = x + (first ? 4 : 2), by = top - 44;
+    const bx = x + (first ? 4 : 2), by = top - 44;      // over a tempo mark when there is one
     ctx.save();
     ctx.setLineWidth(1.2);
     const bw = 10 + 10 * sec.length;
@@ -288,7 +332,8 @@ function drawItem(ctx, svg, it, k, x, y, w, first, data, sections, track) {
     ctx.restore();
   }
   const nx = stave.getNoteStartX() + PAD, nw = stave.getNoteEndX() - stave.getNoteStartX() - PAD * 2;
-  if (track) it.bars.forEach(b => layout.push({ bar: b.index, bar0: b0.index, x: nx, w: nw, y: y + 10, span: it.bars.length }));
+  if (track) it.bars.forEach(b => layout.push({ bar: b.index, bar0: b0.index, x: nx, w: nw, y: y + 10, span: it.bars.length,
+    start: b.start, len: b.len, first: it.bars[0].start, total: it.bars.reduce((s, q) => s + q.len, 0) }));
 
   if (it.kind === 'rest') {
     new VF.MultiMeasureRest(it.bars.length, { numberOfMeasures: it.bars.length }).setStave(stave).setContext(ctx).draw();
@@ -296,7 +341,7 @@ function drawItem(ctx, svg, it, k, x, y, w, first, data, sections, track) {
   }
   if (it.kind === 'repeat') {
     const rn = new VF.RepeatNote('1');
-    const v = new VF.Voice({ numBeats: bpb, beatValue: 4 }).setStrict(false).addTickables([rn]);
+    const v = new VF.Voice({ numBeats: b0.num || bpb, beatValue: b0.den || 4 }).setStrict(false).addTickables([rn]);
     new VF.Formatter().joinVoices([v]).formatToStave([v], stave);
     v.draw(ctx, stave);
     // which time this is through the pattern, as a small number over the bar
@@ -306,23 +351,28 @@ function drawItem(ctx, svg, it, k, x, y, w, first, data, sections, track) {
   const hands = b0.notes.filter(n => (MAP[n.piece] || MAP.other)[1]);
   const feet = b0.notes.filter(n => !(MAP[n.piece] || MAP.other)[1]);
   if (hands.length === 0 && feet.length === 0) {
-    const v = new VF.Voice({ numBeats: bpb, beatValue: 4 }).setStrict(false)
+    const v = new VF.Voice({ numBeats: b0.num || bpb, beatValue: b0.den || 4 }).setStrict(false)
       .addTickables([wholeRest()]);
     new VF.Formatter().joinVoices([v]).formatToStave([v], stave);
     v.draw(ctx, stave);
-    drawRemoved(ctx, stave, b0, bpb);
+    drawRemoved(ctx, stave, b0);
+    drawDirections(ctx, stave, b0, bpb);
     return;
   }
-  const up = voiceNotes(hands, bpb, true), down = voiceNotes(feet, bpb, false);
-  const v1 = new VF.Voice({ numBeats: bpb, beatValue: 4 }).setStrict(false).addTickables(up.ticks);
-  const v2 = new VF.Voice({ numBeats: bpb, beatValue: 4 }).setStrict(false).addTickables(down.ticks);
-  const beams = [...up.beams, ...down.beams].map(g => new VF.Beam(g));
+  const up = voiceNotes(hands, b0, true), down = voiceNotes(feet, b0, false);
+  const v1 = new VF.Voice({ numBeats: b0.num || bpb, beatValue: b0.den || 4 }).setStrict(false).addTickables(up.ticks);
+  const v2 = new VF.Voice({ numBeats: b0.num || bpb, beatValue: b0.den || 4 }).setStrict(false).addTickables(down.ticks);
+  // flat beams, as drum charts are set: with time-proportional spacing, sloped beams between a cymbal and a drum
+  // run steep and look like noise
+  const beams = [...up.beams, ...down.beams].map(g => { const b = new VF.Beam(g); b.renderOptions.flatBeams = true; return b; });
   const fmt = new VF.Formatter();
   fmt.joinVoices([v1, v2]).formatToStave([v1, v2], stave);
   // time-proportional spacing (as in playback-following score apps): each note sits at its moment in the bar, so
   // a cursor moving at constant speed passes exactly over the notes
   const tcs = fmt.getTickContexts();
-  const barTicks = bpb * VF.RESOLUTION / 4;
+  // tick contexts count in a finer unit when the bar has triplets (× the formatter's resolution multiplier, 3):
+  // without it every note after a triplet is placed up to three times too far right, into the next bars
+  const barTicks = bpb * VF.RESOLUTION / 4 * (tcs.resolutionMultiplier || 1);
   const usable = stave.getNoteEndX() - stave.getNoteStartX() - PAD * 2;
   for (const tick of tcs.list) tcs.map[tick].setX(PAD + (Number(tick) / barTicks) * usable);
   v1.draw(ctx, stave); v2.draw(ctx, stave);
@@ -330,24 +380,73 @@ function drawItem(ctx, svg, it, k, x, y, w, first, data, sections, track) {
     for (const n of [...up.ticks, ...down.ticks]) {
       if (n.__beat === undefined) continue;
       const e = n.getSVGElement ? n.getSVGElement() : null;
-      events.push({ beat: b0.index * bpb + n.__beat, x: n.getAbsoluteX() + 5, el: e });
+      events.push({ beat: b0.start + n.__beat, x: n.getAbsoluteX() + 5, el: e });
     }
   }
   beams.forEach(bm => bm.setContext(ctx).draw());
   [...up.tuplets, ...down.tuplets].forEach(t => t.setContext(ctx).draw());
-  drawRemoved(ctx, stave, b0, bpb);
+  drawRemoved(ctx, stave, b0);
   ctx.save();
-  // open hi-hat: a small "o" above
+  // open hi-hat: a small "o" above; half-open: the "o" crossed
   ctx.setFont('Arial', 11);
   up.opens.forEach(n => ctx.fillText('o', n.getAbsoluteX() + 2, top - 14));
-  // ghost notes: the snare head in parentheses
-  ctx.setFont('Arial', 15);
-  up.ghosts.forEach(n => {
-    const i = n.getKeyProps().findIndex(kp => kp.key === 'C' && kp.octave === 5);
-    if (i < 0) return;
-    const hx = n.getNoteHeadBeginX(), hy = n.getYs()[i];
-    ctx.fillText('(', hx - 6, hy + 5); ctx.fillText(')', hx + 11, hy + 5);
+  ctx.setLineWidth(1);
+  up.halfOpens.forEach(n => {
+    const cx = n.getAbsoluteX() + 5.5, cy = top - 17;
+    ctx.beginPath(); ctx.arc(cx, cy, 3.6, 0, 2 * Math.PI, false); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(cx - 5, cy + 5); ctx.lineTo(cx + 5, cy - 5); ctx.stroke();
   });
+  // choke: a short tick after the head (the cymbal is grabbed)
+  ctx.setFont('Iowan Old Style, Georgia, serif', 14, 'bold');
+  [...up.chokes, ...down.chokes].forEach(n => ctx.fillText('\u2019', n.getAbsoluteX() + 14, n.getYs()[0] - 2));
+  // ghost notes: the ghosted heads in parentheses
+  ctx.setFont('Arial', 15);
+  [...up.ghosts, ...down.ghosts].forEach(({ note, keys }) => {
+    note.getKeyProps().forEach((kp, i) => {
+      if (!keys.some(k => k.split('/')[0].toUpperCase() === kp.key && Number(k.split('/')[1]) === kp.octave)) return;
+      const hx = note.getNoteHeadBeginX(), hy = note.getYs()[i];
+      ctx.fillText('(', hx - 6, hy + 5); ctx.fillText(')', hx + 11, hy + 5);
+    });
+  });
+  // buzz rolls: a z on the stem
+  ctx.setFont('Iowan Old Style, Georgia, serif', 13, 'italic');
+  [...up.buzzes, ...down.buzzes].forEach(n => {
+    const ys = n.getYs(), sx = n.getStemX ? n.getStemX() : n.getAbsoluteX() + 10;
+    ctx.fillText('z', sx + 3, (n.getStemDirection() === VF.Stem.UP ? Math.min(...ys) - 22 : Math.max(...ys) + 26));
+  });
+  // sticking: one line of R / L under the staff, each under its note
+  ctx.setFont('Iowan Old Style, Georgia, serif', 11, 'bold');
+  const sy = stave.getYForLine(4) + 46;
+  up.stickings.forEach(({ note, text }) => ctx.fillText(text, note.getAbsoluteX() + 2, sy));
+  ctx.restore();
+  drawDirections(ctx, stave, b0, bpb);
+}
+
+// dynamics (bold italic, under the staff), words (italic, over it) and hairpins at their place in the bar
+function drawDirections(ctx, stave, bar, len) {
+  const nx = stave.getNoteStartX() + PAD, usable = stave.getNoteEndX() - stave.getNoteStartX() - PAD * 2;
+  const xOf = pos => nx + (pos / len) * usable;
+  // dynamics under the sticking line; words over the tempo mark
+  const below = stave.getYForLine(4) + 74, above = stave.getYForLine(0) - 52;
+  ctx.save();
+  let from = wedge ? stave.getNoteStartX() : null;
+  const hairpin = (x0, x1, kind) => {
+    const h = 5, mid = below - 4;
+    ctx.beginPath();
+    if (kind === 'crescendo') { ctx.moveTo(x1, mid - h); ctx.lineTo(x0, mid); ctx.lineTo(x1, mid + h); }
+    else { ctx.moveTo(x0, mid - h); ctx.lineTo(x1, mid); ctx.lineTo(x0, mid + h); }
+    ctx.stroke();
+  };
+  ctx.setLineWidth(1);
+  for (const d of (bar.dirs || [])) {
+    const x = xOf(d.pos);
+    if (d.kind === 'dynamics') { ctx.setFont('Iowan Old Style, Georgia, serif', 14, 'bold italic'); ctx.fillText(d.text, x - 4, below); }
+    else if (d.kind === 'wedge') {
+      if (d.text === 'crescendo' || d.text === 'diminuendo') { if (wedge && from !== null) hairpin(from, x - 4, wedge); wedge = d.text; from = x; }
+      else { if (wedge && from !== null) hairpin(from, x, wedge); wedge = null; from = null; }
+    } else { ctx.setFont('Iowan Old Style, Georgia, serif', 12, 'italic'); ctx.fillText(d.text, x + (d.pos < 0.01 ? (bar.label ? 14 + 10 * bar.label.length : 0) + (bar.tempo ? 72 : 0) : 0), above); }
+  }
+  if (wedge && from !== null) hairpin(from, stave.getNoteEndX() - 2, wedge);      // goes on into the next bar
   ctx.restore();
 }
 
@@ -366,11 +465,13 @@ function render(data) {
   const print = data.print;
   document.body.classList.toggle('print', !!print);
   const ink = print ? '#000' : INK;
-  const sections = new Map((data.sections || []).map((b, i) => [b, i < 26 ? String.fromCharCode(65 + i) : 'S' + (i + 1)]));
-  const items = itemsOf(data.bars, sections);
+  wedge = null;
+  const items = itemsOf(data.bars);
   if (items.length) items[items.length - 1].last = true;
-  const lineH = 140;
-  if (print) return renderPages(el, data, items, sections, ink, lineH);
+  // more room per line when the chart has sticking, dynamics or words under / over the staff
+  const extra = data.bars.some(b => (b.dirs && b.dirs.length) || b.notes.some(n => n.sticking) || (b.label && b.tempo));
+  const lineH = extra ? 178 : 140;
+  if (print) return renderPages(el, data, items, ink, lineH);
 
   const width = Math.max(320, (data.width || document.body.clientWidth) - 24);
   if (data.info) el.appendChild(heading(data.info, data.bars, ink, width));
@@ -386,7 +487,7 @@ function render(data) {
   items.forEach((it, k) => {
     const line = Math.floor(k / perLine), col = k % perLine;
     const { x, w, first } = slot(col, perLine, width);
-    drawItem(ctx, svg, it, k, x, 20 + line * lineH, w, first, data, sections, true);
+    drawItem(ctx, svg, it, k, x, 20 + line * lineH, w, first, data, true);
   });
 
   // click → bar
@@ -428,7 +529,7 @@ function slot(col, perLine, width) {
 
 // Pages for print: fixed-size page boxes (Swift turns each into a PDF page), four bars to a line, the heading on
 // page 1, "title · page n of N" at the foot of each. Returns the number of pages.
-function renderPages(el, data, items, sections, ink, lineH) {
+function renderPages(el, data, items, ink, lineH) {
   const P = data.print, m = P.margin;
   const width = P.pageWidth - 2 * m;
   const perLine = 4;
@@ -462,7 +563,7 @@ function renderPages(el, data, items, sections, ink, lineH) {
     const svg = holder.querySelector('svg');
     line.forEach(({ it, k }, col) => {
       const { x, w, first } = slot(col, perLine, width);
-      drawItem(ctx, svg, it, k, x, 20, w, first, data, sections, false);
+      drawItem(ctx, svg, it, k, x, 20, w, first, data, false);
     });
     return holder;
   };
@@ -490,16 +591,15 @@ function renderPages(el, data, items, sections, ink, lineH) {
 // (Fritsch–Carlson), so the cursor passes through every note with no jolt in its speed
 let paths = [];        // per line: {y, pts: [[beat, x]], m: slopes}
 function buildPaths() {
-  const bpb = (state && state.beatsPerBar) || 4;
   const byLine = new Map();
   for (const l of layout) {
     if (!byLine.has(l.y)) byLine.set(l.y, []);
     const pts = byLine.get(l.y);
-    const k = l.bar - l.bar0;                       // place within a multi-bar item
-    const x0 = l.x + k / l.span * l.w, x1 = l.x + (k + 1) / l.span * l.w;
-    pts.push([l.bar * bpb, x0 + (l.span > 1 ? 0 : 0)]);
-    if (l.span === 1) for (const e of events) if (e.beat > l.bar * bpb + 1e-6 && e.beat < (l.bar + 1) * bpb - 1e-6) pts.push([e.beat, e.x]);
-    pts.push([(l.bar + 1) * bpb - 1e-3, x1]);
+    // place within a multi-bar item, by time
+    const x0 = l.x + (l.start - l.first) / l.total * l.w, x1 = l.x + (l.start + l.len - l.first) / l.total * l.w;
+    pts.push([l.start, x0]);
+    if (l.span === 1) for (const e of events) if (e.beat > l.start + 1e-6 && e.beat < l.start + l.len - 1e-6) pts.push([e.beat, e.x]);
+    pts.push([l.start + l.len - 1e-3, x1]);
   }
   paths = [];
   for (const [y, raw] of byLine) {
@@ -572,12 +672,10 @@ window.addEventListener('touchmove', () => { userScrolled = performance.now(); }
 function draw() {
   if (!cursor || !state) return;
   if (!clock.visible) { cursor.style.visibility = 'hidden'; return; }
-  const bpb = state.beatsPerBar || 4;
   const beat = beatAt(nowPos());
-  const bar = Math.floor(beat / bpb);
-  const L = layout.find(l => l.bar === bar);
+  const L = layout.find(l => beat >= l.start - 1e-6 && beat < l.start + l.len - 1e-6);
   if (!L) { cursor.style.visibility = 'hidden'; return; }
-  const f = (bar - L.bar0 + (beat - bar * bpb) / bpb) / L.span;       // 0…1 through the bar (or multi-bar rest)
+  const f = (beat - L.first) / L.total;                               // 0…1 through the bar (or multi-bar rest)
   const x = L.x + f * L.w;
   const path = { y: L.y };
   cursor.style.transform = `translate3d(${(svgDx + x - 14).toFixed(1)}px, ${(svgDy + L.y + 16).toFixed(1)}px, 0)`;

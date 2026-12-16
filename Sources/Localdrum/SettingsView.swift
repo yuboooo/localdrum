@@ -60,6 +60,29 @@ struct SettingsView: View {
                 }
             }
 
+            Section("iPad") {
+                Toggle("Show the screen on an iPad", isOn: $model.settings.stageOn)
+                Text("Put an iPad on the music stand: it shows the chart with its cursor and the practice block under way, and plays, pauses and moves on for you. Install localdrum Stage on the iPad (scripts/build-ipad.sh). Only on your local network, and only for an iPad given the code below.")
+                    .font(.callout).foregroundStyle(.secondary)
+                if model.settings.stageOn {
+                    LabeledContent("Pairing code") {
+                        HStack {
+                            Text(model.stage.code).font(.title3.monospacedDigit().weight(.semibold)).textSelection(.enabled)
+                            Button("New Code") { model.stage.newCode() }
+                                .help("Every iPad has to be given the new code")
+                        }
+                    }
+                    LabeledContent("Status") {
+                        switch model.stage.state {
+                        case .ready: Text(model.stage.connected.isEmpty ? "Waiting for an iPad" : "Showing on " + model.stage.connected.joined(separator: ", "))
+                        case .starting: Text("Starting…")
+                        case .failed(let e): Text("Couldn't start: \(e)").foregroundStyle(.red)
+                        case .off: Text("Off")
+                        }
+                    }
+                }
+            }
+
             Section("Sound") {
                 Slider(value: $model.settings.clickVolume, in: 0...1) { Text("Click volume") }
                 Toggle("Accent the first beat", isOn: $model.settings.accentFirstBeat)

@@ -4,6 +4,8 @@ import Foundation
 public enum DrumPiece: String, Codable, CaseIterable, Sendable, Identifiable {
     case kick, snare, snareRim, hihatClosed, hihatOpen, hihatPedal
     case tom1, tom2, tom3, tom4, crash, crash2, ride, rideBell, splash, other
+    /// cross-stick (side stick, GM 37), China cymbal (GM 52), cowbell (GM 56) — new in 0.8; older files never have them
+    case crossStick, china, cowbell
 
     public var id: String { rawValue }
 
@@ -25,21 +27,24 @@ public enum DrumPiece: String, Codable, CaseIterable, Sendable, Identifiable {
         case .rideBell: "Ride bell"
         case .splash: "Splash"
         case .other: "Other"
+        case .crossStick: "Cross-stick"
+        case .china: "China"
+        case .cowbell: "Cowbell"
         }
     }
 
     /// The row a piece is drawn on (top to bottom, like a drum chart).
     public var lane: Lane {
         switch self {
-        case .crash, .crash2, .splash: .crash
+        case .crash, .crash2, .splash, .china: .crash
         case .ride, .rideBell: .ride
         case .hihatClosed, .hihatOpen, .hihatPedal: .hihat
         case .tom1: .tom1
         case .tom2: .tom2
         case .tom3, .tom4: .floorTom
-        case .snare, .snareRim: .snare
+        case .snare, .snareRim, .crossStick: .snare
         case .kick: .kick
-        case .other: .other
+        case .other, .cowbell: .other
         }
     }
 
@@ -89,10 +94,10 @@ public struct KitMap: Codable, Sendable, Equatable {
 
     /// General MIDI percussion (channel 10) — what most modules send by default.
     public static let generalMIDI = KitMap(name: "General MIDI", notes: [
-        35: .kick, 36: .kick, 37: .snareRim, 38: .snare, 39: .snare, 40: .snare,
+        35: .kick, 36: .kick, 37: .crossStick, 38: .snare, 39: .snare, 40: .snare,
         41: .tom4, 43: .tom3, 45: .tom2, 47: .tom2, 48: .tom1, 50: .tom1,
         42: .hihatClosed, 44: .hihatPedal, 46: .hihatOpen,
-        49: .crash, 52: .crash2, 55: .splash, 57: .crash2,
+        49: .crash, 52: .china, 55: .splash, 57: .crash2, 56: .cowbell,
         51: .ride, 59: .ride, 53: .rideBell,
     ])
 

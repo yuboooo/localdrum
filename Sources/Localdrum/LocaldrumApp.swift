@@ -9,7 +9,7 @@ struct LocaldrumApp: App {
         WindowGroup("localdrum") {
             ContentView()
                 .environment(model)
-                .frame(minWidth: 1000, minHeight: 640)
+                .frame(minWidth: 900, minHeight: 640)
         }
         .defaultSize(width: 1280, height: 820)
         .windowToolbarStyle(.unified)
@@ -26,6 +26,19 @@ struct PracticeCommands: Commands {
     let model: AppModel
 
     var body: some Commands {
+        CommandGroup(after: .newItem) {
+            Button("New Space…") { model.showNewSpace = true }.keyboardShortcut("n", modifiers: [.command])
+            Button("New Chart…") { model.showNewChart = true }.keyboardShortcut("n", modifiers: [.command, .shift])
+            Button("Import Chart…") { model.showImportChart = true }.keyboardShortcut("i", modifiers: [.command, .shift])
+        }
+        CommandMenu("Agent") {
+            Button(model.showAgent ? "Hide Agent" : "Show Agent") { model.showAgent.toggle() }
+                .keyboardShortcut("k", modifiers: [.command, .shift])
+            Button("New Conversation") {
+                model.showAgent = true
+                if let a = model.agents.current { model.agentSession.start(a, in: model.agentSession.dir, fresh: true) }
+            }
+        }
         CommandMenu("Practice") {
             Button(model.isClicking ? "Stop Metronome" : "Start Metronome") { model.toggleClick() }
                 .keyboardShortcut(.return, modifiers: .command)
@@ -47,6 +60,7 @@ struct PracticeCommands: Commands {
 
 struct ContentView: View {
     @Environment(AppModel.self) private var model
+    @AppStorage("agentWidth") private var agentWidth = 380.0
 
     var body: some View {
         @Bindable var model = model
@@ -54,65 +68,159 @@ struct ContentView: View {
             Sidebar()
                 .navigationSplitViewColumnWidth(min: 200, ideal: 230, max: 320)
         } detail: {
-            switch model.selection {
-            case .kit:
-                KitView()
-            case .take(let url):
-                TakeView(folder: TakeFolder(url: url))
-                    .id(url)
-            case .song(let url):
-                SongView(folder: SongFolder(url: url))
-                    .id(url)
-            default:
-                PracticeView()
+            // the agent beside you, on every page (the same conversation): a split inside the window, so showing it
+            // makes the page narrower instead of the window wider than the screen
+            HStack(spacing: 0) {
+                page.frame(minWidth: 520, maxWidth: .infinity, maxHeight: .infinity)
+                if model.showAgent {
+                    PanelDivider(width: $agentWidth)
+                    AgentPanel(session: model.agentSession, agents: model.agents)
+                        .frame(width: agentWidth)
+                        .frame(maxHeight: .infinity)
+                }
+            }
+        }
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                Button { model.showAgent.toggle() } label: { Label("Agent", systemImage: "sparkles") }
+                    .help(model.showAgent ? "Hide the agent" : "Show the agent")
+            }
+        }
+        .onChange(of: model.selection, initial: true) { _, s in
+            // song pages describe themselves (chart, version, bar); the others only say which page
+            switch s {
+            case .song, .space, .library, .takes: break
+            case .take(let url): model.agentLink.publish(AppContext(page: "take", take: url.lastPathComponent))
+            case .kit: model.agentLink.publish(AppContext(page: "kit"))
+            default: model.agentLink.publish(AppContext(page: "practice"))
             }
         }
         .overlay(alignment: .top) {
             if let f = model.chartMaker.finished { ChartReadyToast(folder: f) }
+        }
+        .sheet(isPresented: $model.showNewChart) { NavigationStack { NewChartSheet() } }
+        .sheet(isPresented: $model.showNewSpace) { NavigationStack { NewSpaceSheet() } }
+        // a space's day being practised takes the whole window
+        .overlay { if let run = model.session { SessionView(run: run).transition(.opacity) } }
+        .fileImporter(isPresented: $model.showImportChart, allowedContentTypes: AppModel.importTypes) { r in
+            if case let .success(url) = r { model.importChart(url) }
+        }
+        .alert(model.importNote ?? "", isPresented: Binding(get: { model.importNote != nil }, set: { if !$0 { model.importNote = nil } })) {
+            Button("OK") { model.importNote = nil }
         }
         .animation(.smooth, value: model.chartMaker.finished)
         .onChange(of: model.chartMaker.revision) { model.refreshSongs() }
     }
 }
 
+/// The line between the page and the agent: drag to give either more room.
+struct PanelDivider: View {
+    @Binding var width: Double
+    @State private var start: Double?
+    var body: some View {
+        Rectangle().fill(Color(nsColor: .separatorColor)).frame(width: 1)
+            .padding(.horizontal, 3)
+            .contentShape(Rectangle())
+            .onHover { inside in if inside { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() } }
+            .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .global)
+                .onChanged { g in
+                    if start == nil { start = width }
+                    width = min(720, max(300, (start ?? width) - g.translation.width))
+                }
+                .onEnded { _ in start = nil })
+    }
+}
+
+extension ContentView {
+    @ViewBuilder var page: some View {
+        switch model.selection {
+        case .kit:
+            KitView()
+        case .take(let url):
+            TakeView(folder: TakeFolder(url: url))
+                .id(url)
+        case .song(let url):
+            SongView(folder: SongFolder(url: url))
+                .id(url)
+        case .space(let url):
+            SpaceView(folder: SpaceFolder(url: url))
+                .id(url)
+        case .library:
+            LibraryView()
+        case .takes:
+            TakesListView()
+        default:
+            PracticeView()
+        }
+    }
+}
+
+/// Two groups: your spaces (what you're working on), and the library (every chart, song and take). Then the
+/// metronome and the kit.
 struct Sidebar: View {
     @Environment(AppModel.self) private var model
 
+    /// a song or take opened from the library (or a space) keeps the library row lit
+    private var lit: Binding<SidebarItem?> {
+        Binding(get: {
+            switch model.selection {
+            case .song: .library
+            case .take: .takes
+            default: model.selection
+            }
+        }, set: { model.selection = $0 })
+    }
+
     var body: some View {
-        @Bindable var model = model
-        List(selection: $model.selection) {
+        List(selection: lit) {
             Section {
-                Label("Practice", systemImage: "metronome").tag(SidebarItem.practice)
-                Label("Kit", systemImage: "slider.horizontal.3").tag(SidebarItem.kit)
-            }
-            Section("Songs") {
-                if model.songs.isEmpty {
-                    Text("Songs you play along with appear here.")
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
+                if model.spaces.isEmpty {
+                    Text("Gather what belongs together — charts, songs, takes, notes — in a space.")
+                        .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
-                ForEach(model.songs) { f in
-                    SongRow(folder: f).tag(SidebarItem.song(f.url))
-                }
-            }
-            Section("Takes") {
-                if model.takes.isEmpty {
-                    Text("Recorded takes appear here.")
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                }
-                ForEach(model.takes) { f in
-                    TakeRow(folder: f).tag(SidebarItem.take(f.url))
+                ForEach(model.spaces) { f in
+                    SpaceRow(folder: f).tag(SidebarItem.space(f.url))
                         .contextMenu {
                             Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([f.url]) }
-                            Button("Export for localcut") { model.exportForLocalcut(f) }
-                            Divider()
-                            Button("Move to Trash", role: .destructive) { model.trash(f) }
                         }
                 }
+            } header: {
+                HStack {
+                    Text("Spaces")
+                    Spacer()
+                    Button { model.showNewSpace = true } label: { Image(systemName: "plus") }
+                        .buttonStyle(.borderless).help("New space")
+                }
+            }
+            Section("Library") {
+                Label("Charts and Songs", systemImage: "music.note.list").badge(model.songs.count).tag(SidebarItem.library)
+                Label("Takes", systemImage: "waveform").badge(model.takes.count).tag(SidebarItem.takes)
+            }
+            Section {
+                Label("Metronome", systemImage: "metronome").tag(SidebarItem.practice)
+                Label("Kit", systemImage: "slider.horizontal.3").tag(SidebarItem.kit)
             }
         }
         .safeAreaInset(edge: .bottom) { KitStatus().padding(12) }
+    }
+}
+
+struct SpaceRow: View {
+    @Environment(AppModel.self) private var model
+    let folder: SpaceFolder
+    var body: some View {
+        let _ = model.spacesRevision
+        let s = try? folder.load()
+        VStack(alignment: .leading, spacing: 2) {
+            Text(s?.title ?? folder.name).lineLimit(1)
+            if let s, !s.days.isEmpty {
+                let done = s.days.filter { s.isDone($0.day) }.count
+                Text(done >= s.days.count ? "Plan done · \(s.days.count) days" : "Day \(min(s.days.count, done + 1)) of \(s.days.count) · \(s.summary)")
+                    .font(.caption).foregroundStyle(.secondary)
+            } else if let s {
+                Text(s.summary).font(.caption).foregroundStyle(.secondary)
+            }
+        }
     }
 }
 

@@ -8,8 +8,9 @@ import LocaldrumKit
 @MainActor enum ChartRenderer {
     /// Cached per chart *content* (not just its version: the song's v1 and my v1 are different charts).
     static func file(for chart: Chart, in folder: SongFolder, mine: Bool = false) -> URL {
-        var h: UInt64 = 1469598103934665603                      // FNV-1a over the notes
-        for b in chart.notes.map(\.key).joined(separator: ",").utf8 { h = (h ^ UInt64(b)) &* 1099511628211 }
+        var h: UInt64 = 1469598103934665603                      // FNV-1a over the notes (with how they're played)
+        let text = chart.notes.map { "\($0.key)/\($0.velocity)/\($0.grace ?? 0)/\($0.tremolo ?? -1)/\($0.length ?? 0)" }.joined(separator: ",")
+        for b in text.utf8 { h = (h ^ UInt64(b)) &* 1099511628211 }
         return folder.url.appending(path: "\(mine ? "mychart" : "chart")-v\(String(format: "%03d", chart.version))-\(String(h, radix: 36))-\(soundTag).caf")
     }
 
@@ -19,7 +20,7 @@ import LocaldrumKit
             : FileManager.default.temporaryDirectory.appending(path: "localdrum-draft-\(UUID().uuidString).caf")
         if chart.version > 0, FileManager.default.fileExists(atPath: url.path) { return url }
         guard let grid = song.grid else { return nil }
-        let events = chart.notes.map { (grid.time(atPosition: $0.pos), $0.piece, $0.velocity) }
+        let events = Performance.strokes(chart.notes, grid: grid)          // flams, drags and rolls as played
         return render(events, duration: song.duration, to: url)
     }
 

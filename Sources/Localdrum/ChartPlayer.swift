@@ -52,7 +52,8 @@ final class ChartPlayer {
     var hearing: String {
         let split = folder?.hasStems == true
         var parts: [String] = []
-        if musicOn && (!split || songDrumsOn) { parts.append("the song") }
+        if musicOn && folder?.hasAudio == false { parts.append("the click") }
+        else if musicOn && (!split || songDrumsOn) { parts.append("the song") }
         else if musicOn { parts.append("the song without its drums") }
         else if split && songDrumsOn { parts.append("only the song's drums") }
         if chartOn { parts.append((line == .mine ? "my chart" : "the song's chart") + " (played by the kit)") }
@@ -186,13 +187,16 @@ final class ChartPlayer {
         songID = song.id
         recording = folder.recordingFile
         if !same, let grid = song.grid {
-            notes = chart.notes.map { n in
-                let num = kit.notes(for: n.piece).first ?? KitMap.generalMIDI.notes(for: n.piece).first ?? 38
-                return (grid.time(atPosition: n.pos), UInt8(num), UInt8(max(1, min(127, n.velocity))))
-            }.sorted { $0.t < $1.t }
+            notes = Performance.strokes(chart.notes, grid: grid).map { t, piece, v in
+                let num = kit.notes(for: piece).first ?? KitMap.generalMIDI.notes(for: piece).first ?? 38
+                return (t, UInt8(num), UInt8(max(1, min(127, v))))
+            }
             if isPlaying { restart() }
         }
     }
+
+    /// the song loaded (for the iPad's commands)
+    var loadedSong: Song? { song }
 
     // MARK: position
 
@@ -247,7 +251,7 @@ final class ChartPlayer {
     private func halt() {
         timer?.invalidate()
         timer = nil
-        if rendered || hasRecording { model?.audio.stopSong() }
+        if rendered || hasRecording || folder?.hasAudio == false { model?.audio.stopSong() }
         isPlaying = false
         followsMusicApp = false
     }
@@ -266,7 +270,9 @@ final class ChartPlayer {
                 ? ChartRenderer.render(chart, song: song, kit: model?.settings.kit ?? .generalMIDI, folder: folder, mine: line == .mine) : nil
             rendered = drums != nil
             let split = folder.hasStems
-            let tracks = AudioEngine.Tracks(song: hasRecording && !split ? recording : nil,
+            // no recording (a chart written, imported, an exercise): the click is its music
+            let click = !hasRecording ? ClickTrack.file(for: song, in: folder) : nil
+            let tracks = AudioEngine.Tracks(song: hasRecording && !split ? recording : click,
                                             music: split ? folder.musicStemFile : nil, songDrums: split ? folder.drumsStemFile : nil,
                                             chart: drums, mine: takeOn ? mine?.url : nil)
             let ok = audio.play(tracks, from: from, loop: loop, rate: speed, atHost: startHost)

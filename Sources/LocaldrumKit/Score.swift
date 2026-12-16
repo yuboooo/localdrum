@@ -9,13 +9,20 @@ public struct ScoreInfo: Codable, Sendable, Hashable {
     public var transcriber: String?
     public var bpm: Double?
     public var beatsPerBar: Int
-    public init(title: String, artist: String, transcriber: String?, bpm: Double?, beatsPerBar: Int) {
+    /// time signature and tempo changes (nil: one throughout)
+    public var meters: [MeterChange]?
+    public var tempos: [TempoChange]?
+    public init(title: String, artist: String, transcriber: String?, bpm: Double?, beatsPerBar: Int,
+                meters: [MeterChange]? = nil, tempos: [TempoChange]? = nil) {
         self.title = title
         self.artist = artist
         self.transcriber = transcriber
         self.bpm = bpm
         self.beatsPerBar = beatsPerBar
+        self.meters = meters
+        self.tempos = tempos
     }
+    public var bars: BarMap { BarMap(beatsPerBar: beatsPerBar, changes: meters) }
 }
 
 public enum ScoreMarks {
@@ -26,8 +33,15 @@ public enum ScoreMarks {
     /// - accent (>): a hand drum or cymbal hit clearly above its usual level — 25 over its median and in its top
     ///   tenth; never on a drum that is always hit the same.
     /// - ghost ( ): a snare hit far below its usual level — under 55% of its median and under 60.
+    /// A chart that writes its articulations (written, imported) is taken at its word instead.
     public static func marks(_ notes: [ChartNote]) -> [ChartNote: Mark] {
         var out: [ChartNote: Mark] = [:]
+        if notes.contains(where: { $0.marks != nil }) {
+            for n in notes {
+                if n.has("accent") || n.has("strong-accent") { out[n] = .accent } else if n.has("ghost") { out[n] = .ghost }
+            }
+            return out
+        }
         let hands: Set<DrumPiece> = [.snare, .snareRim, .tom1, .tom2, .tom3, .tom4, .crash, .crash2, .splash, .ride, .rideBell,
                                      .hihatClosed, .hihatOpen]
         for (piece, group) in Dictionary(grouping: notes, by: \.piece) where hands.contains(piece) && group.count >= 8 {
@@ -47,6 +61,17 @@ public enum ScoreMarks {
     /// either side; a crash on beat 1 counts towards it; the next bar must be played too). A section is at least
     /// eight bars long, except that playing after a break always starts one.
     public static func sections(_ chart: Chart, beatsPerBar bpb: Int, barCount: Int) -> [Int] {
+        sections(chart, bars: BarMap(beatsPerBar: bpb), barCount: barCount)
+    }
+
+    /// Rehearsal marks with their labels: the chart's own, else guessed (A, B, C …).
+    public static func labels(_ chart: Chart, bars: BarMap, barCount: Int) -> [ChartSection] {
+        if let s = chart.sections { return s.filter { $0.bar < max(1, barCount) } }
+        return sections(chart, bars: bars, barCount: barCount).enumerated().map { ChartSection(bar: $0.element, label: letter($0.offset)) }
+    }
+
+    public static func sections(_ chart: Chart, bars map: BarMap, barCount: Int) -> [Int] {
+        if let s = chart.sections { return s.map(\.bar).filter { $0 < barCount } }
         guard barCount > 0 else { return [] }
         func group(_ p: DrumPiece) -> String {
             switch p {
@@ -59,11 +84,11 @@ public enum ScoreMarks {
             }
         }
         let sig: [Set<String>] = (0..<barCount).map { b in
-            Set(chart.notes(inBar: b, beatsPerBar: bpb).map { "\(Int((($0.pos - Double(b * bpb)) * 4).rounded())):\(group($0.piece))" })
+            Set(chart.notes(inBar: b, bars: map).map { "\(Int((($0.pos - map.start(b)) * 4).rounded())):\(group($0.piece))" })
         }
         func union(_ r: Range<Int>) -> Set<String> { r.clamped(to: 0..<barCount).reduce(into: Set<String>()) { $0.formUnion(sig[$1]) } }
         func crashOn1(_ b: Int) -> Bool {
-            chart.notes(inBar: b, beatsPerBar: bpb).contains { group($0.piece) == "crash" && abs($0.pos - Double(b * bpb)) < 0.01 }
+            chart.notes(inBar: b, bars: map).contains { group($0.piece) == "crash" && abs($0.pos - map.start(b)) < 0.01 }
         }
         var out: [Int] = []
         for b in 0..<barCount where !sig[b].isEmpty {

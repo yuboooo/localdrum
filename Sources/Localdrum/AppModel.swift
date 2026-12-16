@@ -64,7 +64,10 @@ struct ExerciseRun {
     }
     /// count-in before the first pass
     var countInBeats: Int { exercise.beatsPerBar }
-    func startBeat(ofPass k: Int) -> Int { countInBeats + k * exercise.loopBeats }
+    /// the metronome beat the run started on (0 at the start; later when the tempo changed under way)
+    var firstBeat = 0
+    var countIn = true
+    func startBeat(ofPass k: Int) -> Int { firstBeat + (countIn ? countInBeats : 0) + k * exercise.loopBeats }
 }
 
 struct Calibration {
@@ -79,6 +82,9 @@ enum SidebarItem: Hashable {
     case practice, kit
     case take(URL)
     case song(URL)
+    case space(URL)
+    /// every song and chart; every take
+    case library, takes
 }
 
 @MainActor @Observable
@@ -109,12 +115,42 @@ final class AppModel {
     // songs
     var nowPlaying: NowPlaying.Track?
     var songs: [SongFolder] = []
+    var spaces: [SpaceFolder] = []
+    /// bumped when anything in a space changes
+    var spacesRevision = 0
+    /// a space's day being practised (the full-window guided session)
+    var session: SessionRunner?
+    var showNewSpace = false
+    /// a chart or take to put in the space being made ("Add to Space › New Space…")
+    var pendingSpaceItem: (name: String, take: Bool)?
     /// bumped when anything in a song folder changes, so song views reload
     var songsRevision = 0
     var exercise: ExerciseRun?
     @ObservationIgnored private let player = NowPlaying()
     let chartMaker = ChartMaker()
     @ObservationIgnored private(set) var chartPlayer: ChartPlayer!
+    // the agent beside you (Claude Code or Codex in a terminal), and what it needs to know
+    @ObservationIgnored let agents = Agents()
+    @ObservationIgnored let agentSession = AgentSession()
+    @ObservationIgnored let agentLink = AgentLink()
+    /// the iPad on the music stand
+    let stage = StageServer()
+    var showAgent = UserDefaults.standard.object(forKey: "showAgent") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(showAgent, forKey: "showAgent") }
+    }
+    /// new / imported charts (NewChartView)
+    var showNewChart = false
+    var showImportChart = false
+    var importNote: String?
+    /// Ask the agent something about what's on screen (the panel opens if closed).
+    func askAgent(_ text: String, in dir: URL? = nil) {
+        showAgent = true
+        if let dir, let a = agents.current { agentSession.start(a, in: dir) }
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(agentSession.running && agentSession.dir == (dir ?? agentSession.dir) ? 50 : 3000))
+            agentSession.say(text)
+        }
+    }
     /// recent hit times, to notice that you've started playing along
     @ObservationIgnored private var recentHits: [Double] = []
 
@@ -176,12 +212,25 @@ final class AppModel {
             MainActor.assumeIsolated { PluginDrums.shared.saveState() }   // a Task would never run: the app is quitting
         }
         chartPlayer.onTake = { [weak self] take in self?.saveSongTake(take) }
+        // what the agent (or anything else) changes in the library shows up at once
+        refreshSpaces()
+        agentLink.watch([SongLibrary.root(), SpaceLibrary.root()]) { [weak self] in self?.refreshSongs(); self?.refreshSpaces() }
+        stage.onCommand = { [weak self] c in self?.stageCommand(c) }
+        if settings.stageOn { stage.start() }
         runSelfTestIfAsked()
-        // LOCALDRUM_SHOW=kit | latest | song | exercise — open a page at launch (for checking the UI without clicking)
+        // LOCALDRUM_SHOW=kit | latest | song | library | space:<f> | song:<f> | take:<f> — open a page at launch (for checking the UI without clicking)
         switch ProcessInfo.processInfo.environment["LOCALDRUM_SHOW"] {
         case "kit": selection = .kit
         case "latest": if let f = takes.first { selection = .take(f.url) }
         case "song": if let f = songs.first { selection = .song(f.url) }
+        case "library": selection = .library
+        case let v? where v.hasPrefix("space:"):           // space:<folder name>; LOCALDRUM_SESSION=1 also opens today's session
+            if let f = spaces.first(where: { $0.name == String(v.dropFirst(6)) }) {
+                selection = .space(f.url)
+                if ProcessInfo.processInfo.environment["LOCALDRUM_SESSION"] != nil, let sp = try? f.load(), let d = sp.today {
+                    session = SessionRunner(folder: f, space: sp, day: d, model: self)
+                }
+            }
         case let v? where v.hasPrefix("take:"):            // take:<folder name>
             if let f = takes.first(where: { $0.url.lastPathComponent == String(v.dropFirst(5)) }) { selection = .take(f.url) }
         case let v? where v.hasPrefix("song:"):            // song:<folder name>
@@ -230,7 +279,7 @@ final class AppModel {
                 var report = ""
                 if let f = songs.first(where: { $0.url.lastPathComponent == String(parts[0]) }), let song = try? f.song(),
                    let chart = mine ? f.currentMyChart() : f.currentChart() {
-                    let p = ScoreExport.payload(song: song, chart: chart, mine: mine, transcriber: settings.yourName)
+                    let p = ScoreExport.payload(song: song, chart: chart, mine: mine, transcriber: f.hasAudio ? settings.yourName : nil)
                     do {
                         try await ScoreExport.pdf(p, to: URL(filePath: "/tmp/ld-chart.pdf"))
                         try ScoreExport.musicXML(chart: chart, info: p.info!, barCount: song.barCount, sections: p.sections,
@@ -346,6 +395,7 @@ final class AppModel {
 
     private func applySettings(old: Settings) {
         try? settings.save()
+        if settings.stageOn != old.stageOn { settings.stageOn ? stage.start() : stage.stop() }
         audio.playsKitSounds = settings.playKitSounds
         chartMaker.keepRecordings = settings.keepRecordings
         pushClickSettings()
@@ -710,6 +760,61 @@ final class AppModel {
         refreshSongs()
     }
 
+    /// A command from the iPad: for the guided session when one is on, else for the chart player.
+    func stageCommand(_ c: Stage.Command) {
+        if let run = session {
+            switch c {
+            case .toggle: if run.phase == .ready { run.start() }
+            case .nextBlock: run.next()
+            case .endSession: run.end()
+            case .faster: run.nudge(4)
+            case .slower: run.nudge(-4)
+            default: break
+            }
+            return
+        }
+        guard let p = chartPlayer, let song = p.loadedSong, let g = song.grid else { return }
+        let map = song.bars
+        switch c {
+        case .toggle: p.toggle()
+        case .rewind: p.stop()
+        case .previousBar, .nextBar:
+            let b = map.bar(at: g.position(at: p.position) + 0.05) + (c == .nextBar ? 1 : -1)
+            p.seek(to: max(0, g.time(atPosition: map.start(max(0, b)))))
+        case .faster: p.speed = min(1, ((p.speed + 0.05) * 20).rounded() / 20)
+        case .slower: p.speed = max(0.5, ((p.speed - 0.05) * 20).rounded() / 20)
+        default: break
+        }
+    }
+
+    /// A song or chart into the Trash (from there it can be put back); its takes stay.
+    func trash(_ f: SongFolder) {
+        if case .song(let u) = selection, u == f.url { selection = .library }
+        try? FileManager.default.trashItem(at: f.url, resultingItemURL: nil)
+        refreshSongs()
+    }
+
+    func refreshSpaces() {
+        spaces = SpaceLibrary.list()
+        spacesRevision += 1
+    }
+
+    func newSpace(title: String, about: String) {
+        guard let f = try? SpaceLibrary.create(title: title, about: about) else { return }
+        if let p = pendingSpaceItem { pendingSpaceItem = nil; toggle(p.name, take: p.take, in: f) }
+        refreshSpaces()
+        selection = .space(f.url)
+    }
+
+    /// Put a chart, song or take into a space (or take it out).
+    func toggle(_ item: String, take: Bool, in f: SpaceFolder) {
+        guard var s = try? f.load() else { return }
+        if take { if s.takes.contains(item) { s.takes.removeAll { $0 == item } } else { s.takes.append(item) } }
+        else { if s.materials.contains(item) { s.materials.removeAll { $0 == item } } else { s.materials.append(item) } }
+        try? f.save(s)
+        refreshSpaces()
+    }
+
     func refreshSongs() {
         songs = SongLibrary.list()
         songsRevision += 1
@@ -738,11 +843,11 @@ final class AppModel {
 
     // MARK: exercises
 
-    func startExercise(_ ex: Exercise) {
+    func startExercise(_ ex: Exercise, showPractice: Bool = true) {
         if recording != nil { stopRecording() }
         stopClick()
         if settings.mode != .click { settings.mode = .click }
-        selection = .practice
+        if showPractice { selection = .practice }
         exercise = ExerciseRun(exercise: ex)
         audio.configure { c in
             c.bpm = ex.bpm
@@ -763,6 +868,19 @@ final class AppModel {
         isClicking = false
         pushClickSettings()
         audio.configure { [bpm = settings.bpm] in $0.bpm = bpm }
+    }
+
+    /// Another tempo while it runs (no count-in, the loop starts again on the next beat; recording goes on).
+    func setExerciseTempo(_ bpm: Double) {
+        guard var run = exercise, let last = beats.last else { return }
+        var ex = run.exercise
+        ex.speed = bpm / max(1, ex.baseBPM)
+        run = ExerciseRun(exercise: ex)
+        run.firstBeat = last.beat + 1
+        run.countIn = false
+        exercise = run
+        let newBPM = ex.bpm
+        audio.configure { $0.bpm = newBPM }
     }
 
     func changeExerciseSpeed(by delta: Double) {

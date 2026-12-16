@@ -139,6 +139,50 @@ takes). `song.json` › `myVersion` is the version in use.
   "processedTakes": ["2026-01-01-120000"] }
 ```
 
+### Notation in charts (0.8; all optional, older files have none)
+Each note in `charts/vNNN.json` may carry `sticking` (`R` `L` `B`), `grace` (1 flam, 2 drag, 3 ruff), `tremolo`
+(1–3 slashes, 0 buzz) with `length` (quarter notes), `marks` (MusicXML names: `accent` `strong-accent` `staccato`
+`tenuto` `fermata` `ghost` `open` `half-muted` `stopped` `choke`). A chart may have `directions`
+(`[{pos, kind: dynamics|words|wedge, text}]`) and `sections` (`[{bar (0-based), label}]`; without them the marks
+are guessed). New drums: `crossStick`, `china`, `cowbell`.
+
+`song.json` may have `meters` (`[{bar (0-based), beats, beatType}]`; `beatsPerBar` is then the first bar's length
+in quarter notes) and `tempos` (`[{pos, bpm}]`, charts without a recording: their beats are made from it). Chart
+positions are always quarter notes from beat 0; bars come from `meters`.
+
+### Charts without a recording
+A song folder whose `song.json` has an id `local:<uuid>` and `beatsSource` `tempo <bpm>` or `import`: a steady beat
+grid from the tempo, no `recording.m4a`. Made by *New Chart…*, *Import Chart…*, `localdrum chart new|import`.
+`click-<hash>.caf` is its click track (a cache, safe to delete).
+
+### Proposed versions
+`localdrum chart propose` (and the app's agent) writes `charts/vNNN.json` (or `charts-mine/`) with `parent` = the
+version in use and `message` = what changed; it is not put in use (`currentVersion` stays) — the player compares
+and picks. A song's very first chart is put in use.
+
+## Spaces — `spaces/<name>/` (in the takes root)
+### `space.json` — schema `localdrum.space/1`
+`title`, `about`, `createdAt`, `materials` (song folder names in it), `takes` (take folder names in it), `days` (a practice plan, optional) — `[{day (1…), title, blocks: [{id, title,
+chart (song folder; nil: the click alone), bars ("1-8", as printed), minutes, bpm, targetBpm, step, cleanLoops,
+focus}]}]` — and `sessions` — `[{day, startedAt, endedAt, note, blocks: [{block (id), minutes, startBpm, endBpm,
+bestCleanBpm, loops, cleanLoops, notesRight (0…1), take (folder name)}]}]`. A clean loop: every note of the bars, on
+the right drum, nothing extra. Today is the first day without a finished session; a block starts at the tempo it
+was last clean at (between `bpm` and `targetBpm`).
+### `journal.md`
+Notes and reviews (the player's and the agent's; dated entries). `.codex-session`: Codex has worked here (resume it).
+
+## `.app/context.json` — schema `localdrum.context/1` (in the takes root; what's on screen, for the agent)
+`page` (`space` `session` `song` `take` `library` `takes` `practice` `kit`), `space` (folder name), `day`, `block`
+(being practised), `song` (folder name), `title`, `artist`, `line` (`song` / `mine`), `version`
+(in use), `comparing` (a version shown against it), `selectedBar` and `playheadBar` (1-based, as printed),
+`playheadSeconds`, `take` (folder name), `updatedAt`. Rewritten on changes and about once a second while a song
+page is open.
+
+## The player's files — `~/.config/localdrum/`
+`profile.md` (level, strengths, to work on, goals, kit, taste, how they like to learn — each judgement with its
+evidence and date), `journal.md` (dated practice notes), `sources.md` (where imported exercises came from). Plain
+Markdown kept by the agent; created from a template when missing, never overwritten by the app.
+
 ## Kit presets — `~/.config/localdrum/kits/<name>.json`
 ```jsonc
 { "name": "My Module", "devices": ["My Module"],          // matched against the MIDI device name

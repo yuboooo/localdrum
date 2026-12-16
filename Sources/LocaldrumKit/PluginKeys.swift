@@ -8,6 +8,7 @@ public enum PluginKeys {
     public static let generalMIDI: [DrumPiece: Int] = [
         .kick: 36, .snare: 38, .snareRim: 40, .hihatClosed: 42, .hihatPedal: 44, .hihatOpen: 46,
         .tom1: 48, .tom2: 45, .tom3: 43, .tom4: 41, .crash: 49, .crash2: 57, .splash: 55, .ride: 51, .rideBell: 53, .other: 38,
+        .crossStick: 37, .china: 52, .cowbell: 56,
     ]
 
     struct File: Codable {

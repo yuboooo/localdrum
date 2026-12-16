@@ -78,8 +78,8 @@ struct Transport: View {
                 }
                 Spacer()
                 if let l = p.loop, let g = song.grid {
-                    let a = Int(floor(g.position(at: l.lowerBound) / Double(song.beatsPerBar))) + 1
-                    let b = Int(ceil(g.position(at: l.upperBound) / Double(song.beatsPerBar)))
+                    let a = song.bars.bar(at: g.position(at: l.lowerBound)) + 1
+                    let b = song.bars.bar(at: g.position(at: l.upperBound) - 0.01) + 1
                     HStack(spacing: 4) {
                         Image(systemName: "repeat")
                         if !compact { Text(a >= b ? "Loop bar \(a)" : "Loop bars \(a)–\(b)") }
@@ -125,9 +125,9 @@ struct Transport: View {
 
     private func step(_ bars: Int) {
         guard let g = song.grid, let p = model.chartPlayer else { return }
-        let bpb = Double(song.beatsPerBar)
-        let bar = floor(g.position(at: p.position) / bpb + 0.02) + Double(bars)
-        p.seek(to: max(0, g.time(atPosition: bar * bpb)))
+        let map = song.bars
+        let bar = map.bar(at: g.position(at: p.position) + 0.05) + bars
+        p.seek(to: max(0, g.time(atPosition: map.start(max(0, bar)))))
     }
 
     /// Peak levels of the recording (0…1), for drawing.
@@ -156,7 +156,7 @@ struct PositionLabel: View {
     let t: Double
 
     var body: some View {
-        let bar = song.grid.map { Int(floor($0.position(at: t) / Double(song.beatsPerBar))) + 1 } ?? 1
+        let bar = song.grid.map { song.bars.bar(at: $0.position(at: t)) + 1 } ?? 1
         HStack(spacing: 10) {
             Text("Bar \(max(1, bar))").font(.headline.monospacedDigit())
             Text("\(Self.clock(t)) / \(Self.clock(song.duration))").monospacedDigit().foregroundStyle(.secondary)
@@ -189,10 +189,10 @@ struct Scrubber: View {
                     func x(_ t: Double) -> CGFloat { CGFloat(t / d) * w }
                     // bars
                     if let g = song.grid {
-                        let bpb = Double(song.beatsPerBar)
+                        let map = song.bars
                         var bar = 0
                         while true {
-                            let t = g.time(atPosition: Double(bar) * bpb)
+                            let t = g.time(atPosition: map.start(bar))
                             if t > d { break }
                             if t >= 0 {
                                 var l = Path(); l.move(to: CGPoint(x: x(t), y: 0)); l.addLine(to: CGPoint(x: x(t), y: bar % 4 == 0 ? 10 : 5))
@@ -273,9 +273,12 @@ struct Scrubber: View {
     /// Loop ends on bar lines.
     private func snapped(_ r: ClosedRange<Double>) -> ClosedRange<Double> {
         guard let g = song.grid else { return r }
-        let bpb = Double(song.beatsPerBar)
-        let a = floor(g.position(at: r.lowerBound) / bpb + 0.25), b = max(a + 1, (g.position(at: r.upperBound) / bpb).rounded())
-        return max(0, g.time(atPosition: a * bpb))...min(song.duration, g.time(atPosition: b * bpb))
+        let map = song.bars
+        let p0 = g.position(at: r.lowerBound), p1 = g.position(at: r.upperBound)
+        var a = map.bar(at: p0); if p0 - map.start(a) > 0.75 * map.length(a) { a += 1 }
+        var b = map.bar(at: p1); if p1 - map.start(b) > 0.5 * map.length(b) { b += 1 }
+        b = max(a + 1, b)
+        return max(0, g.time(atPosition: map.start(a)))...min(song.duration, g.time(atPosition: map.start(b)))
     }
 }
 
@@ -296,7 +299,7 @@ struct TrackStrip: View {
                 chips(short: false, split: split, takes: takes)
                 chips(short: true, split: split, takes: takes)
             }
-            Text(takes.isEmpty && !split ? p.hearing : p.hearing + (split ? "" : " · “Without drums” becomes available once the song is split"))
+            Text((takes.isEmpty && !split) || !folder.hasAudio ? p.hearing : p.hearing + (split ? "" : " · “Without drums” becomes available once the song is split"))
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .lineLimit(2)
@@ -306,7 +309,8 @@ struct TrackStrip: View {
     private func chips(short: Bool, split: Bool, takes: [(TakeFolder, Take)]) -> some View {
         @Bindable var p = model.chartPlayer!
         return HStack(spacing: 8) {
-                chip(split ? (short ? "Music" : "Music without drums") : "The song", "music.note", "From the recording", $p.musicOn)
+                if !folder.hasAudio { chip("Click", "metronome", "The click on every beat (this chart has no recording)", $p.musicOn) }
+                else { chip(split ? (short ? "Music" : "Music without drums") : "The song", "music.note", "From the recording", $p.musicOn) }
                 if split { chip(short ? "Drums" : "The song's drums", "waveform", "Separated from the recording", $p.songDrumsOn) }
                 chip(line == .mine ? "My chart" : (short ? "Chart" : "Song's chart"), "music.note.list", "The notation, played by the kit", $p.chartOn)
                 HStack(spacing: 0) {

@@ -14,7 +14,7 @@ import WebKit
         NotationView.Payload(bars: NotationView.bars(chart: chart, song: song, pending: [], trouble: []), beatsPerBar: song.beatsPerBar,
                              selected: nil, width: paper.width, beats: song.beats,
                              info: NotationView.info(song: song, transcriber: transcriber),
-                             sections: ScoreMarks.sections(chart, beatsPerBar: song.beatsPerBar, barCount: song.barCount), print: nil)
+                             sections: ScoreMarks.sections(chart, bars: song.bars, barCount: song.barCount), print: nil)
     }
 
     /// "Title – Drums": a chart to hand to someone, without the app's bookkeeping

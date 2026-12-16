@@ -33,6 +33,8 @@ public struct Settings: Codable, Sendable, Equatable {
     public var drumPlugin: PluginRef?
     /// your name on charts you print or export ("Transcribed by …"); nil or empty: not shown
     public var yourName: String?
+    /// show the screen on an iPad on the local network (the stage app); off until turned on
+    public var stageOn = false
     public var recordVideo = false
     public var cameraID: String?
     public var microphoneID: String?
@@ -70,6 +72,7 @@ public struct Settings: Codable, Sendable, Equatable {
         playKitSounds = (try? c.decodeIfPresent(Bool.self, forKey: .playKitSounds)) ?? d.playKitSounds
         drumPlugin = try? c.decodeIfPresent(PluginRef.self, forKey: .drumPlugin)
         yourName = try? c.decodeIfPresent(String.self, forKey: .yourName)
+        stageOn = (try? c.decodeIfPresent(Bool.self, forKey: .stageOn)) ?? d.stageOn
         recordVideo = (try? c.decodeIfPresent(Bool.self, forKey: .recordVideo)) ?? d.recordVideo
         cameraID = try? c.decodeIfPresent(String.self, forKey: .cameraID)
         microphoneID = try? c.decodeIfPresent(String.self, forKey: .microphoneID)

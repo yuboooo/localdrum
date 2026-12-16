@@ -7,11 +7,19 @@ import Foundation
 public enum Paths {
     public static var takesRoot: URL {
         if let p = ProcessInfo.processInfo.environment["LOCALDRUM_TAKES"], !p.isEmpty { return URL(filePath: p) }
-        return FileManager.default.homeDirectoryForCurrentUser.appending(path: "Movies/localdrum")
+        return userHome.appending(path: "Movies/localdrum")
     }
     public static var home: URL {
         if let p = ProcessInfo.processInfo.environment["LOCALDRUM_HOME"], !p.isEmpty { return URL(filePath: p) }
-        return FileManager.default.homeDirectoryForCurrentUser.appending(path: ".config/localdrum")
+        return userHome.appending(path: ".config/localdrum")
+    }
+    /// the user's home folder (on iPad: the app's own container)
+    static var userHome: URL {
+        #if os(macOS)
+        FileManager.default.homeDirectoryForCurrentUser
+        #else
+        URL(filePath: NSHomeDirectory())
+        #endif
     }
     public static var settingsFile: URL { home.appending(path: "settings.json") }
 }

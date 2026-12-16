@@ -8,7 +8,7 @@ MIDI, the click and the camera are captured on the same clock, so clicking any h
 Takes hand off to localcut (a companion local video editor) for editing drum videos cut to what you actually
 played.
 
-> Status: 0.7 — early. macOS 26+ on Apple Silicon. GPL-3.0.
+> Status: 0.8 — early. macOS 26+ on Apple Silicon. GPL-3.0.
 
 ## What it does
 - **Live timing** — lanes per drum (crash, ride, hi-hat, toms, snare, kick), each hit coloured green / orange / red
@@ -108,6 +108,37 @@ played.
     late/early), with exercises: loop just those bars against the click at 70% / 85% / 100%, full kit, hands only
     or feet only. The notes to play are drawn on the lanes; each pass is scored, and after two clean passes you're
     offered 5% faster.
+- **Spaces** — put whatever belongs together in a space: charts, songs, takes, notes (a song and your takes of
+  it, grooves you like, a gig's set, a week of rudiments). Add things with **Add to Space** (right-click in the
+  library, or ⋯ on a chart). A space can also have a practice plan, if you want one: days made of timed blocks (a chart or some of its bars, a tempo to start at and one to reach),
+  the charts it uses, and its review. **Start today** opens a full-window session: each block loops with the click,
+  is recorded as a take, and gets faster after a few clean loops in a row (up to its target), then the next block
+  starts. A cursor runs over the bars, and you hear the part through your drum sound with the click (*Hear the part*). At the end you add a note and your agent reviews the day and adjusts the next. Each space has its own
+  agent conversation. The sidebar: **Spaces**, then the **Library** (charts and songs, takes), the metronome, the
+  kit. ⌘N: new space.
+- **iPad on the music stand** — *localdrum Stage* shows what the Mac shows, big: the chart with its cursor, the
+  practice block under way (tempo, time left, clean loops), and plays, pauses, moves a bar, changes speed, goes to
+  the next block. Everything else stays on the Mac (kit, sound, scoring, agent). Turn it on in **Settings › iPad**
+  and type the pairing code shown there on the iPad; it finds the Mac on your local network by itself. The chart is
+  drawn by the page the Mac sends, so chart drawing on the iPad is always the Mac's. Install: see *iPad* below.
+- **Your agent beside you** — the right-hand panel runs your own Claude Code or Codex (the real CLI, in a
+  terminal) in the library folder, on every page. It sees what's on screen (song, chart version, selected bar,
+  playhead, take) and works through the `localdrum` command and the localdrum skill: fixes a chart ("bar 86 is
+  sixteenth hi-hats, not snare"), arranges or writes one (a rock part for a song without drums), finds exercises
+  on the web and imports them, judges your takes and coaches you, keeps your **drummer profile** and **practice
+  journal** (`~/.config/localdrum/profile.md`, `journal.md`), and hands takes to localcut for videos. Every chart
+  change it makes is a new version, not in use: you compare it (added notes green, removed red) and pick.
+  **Ask the agent** on a selected bar starts the question for you. ⇧⌘K shows / hides the panel; drag its edge.
+- **Complete drum notation** — everything printed drum charts use, in MusicXML's terms, on screen, in the PDF, in
+  and out of MusicXML: time signatures and changes (6/8, 7/8 grouped 2+2+3 …), tempo changes, rehearsal marks,
+  dynamics, words and hairpins, sticking (R / L), flams, drags and ruffs, rolls (measured and buzz), accents and
+  marcato, staccato, tenuto, fermata, ghost notes, open / half-open / closed hi-hat, chokes, cross-stick, China,
+  cowbell. Flams, drags and rolls play back as played. Imported repeats, endings and D.C. / D.S. / Coda are written
+  out in the order they're played.
+- **Charts without a recording** — **+** in the sidebar (or File): *New Chart…* (title, tempo, time, bars) for an
+  exercise, a groove or an arrangement; *Import Chart…* for MusicXML (what MuseScore, Dorico, Sibelius, Finale and
+  Guitar Pro export) or MIDI files. They play with a click, like a song with its recording; record takes against
+  them as usual.
 - **Hand-off to localcut** — beats, downbeats and hits on the *video's* clock, in localcut's own beat-file format.
 
 ## Install
@@ -138,9 +169,22 @@ a chart is ready).
 | Tempo ±1 | ⌘↑ / ⌘↓, or click the number for a slider |
 | Kit mapping | sidebar › **Kit** › *Learn Pads* |
 | Strictness, latency, sound, camera | **localdrum › Settings…** (⌘,) |
+| Show / hide the agent | ⇧⌘K, or ✦ in the toolbar |
+| New chart / import a chart | ⇧⌘N / ⇧⌘I, or **+** next to *Songs and charts* |
 
 Judging windows (± ms from the nearest grid slot): Relaxed 20 / 45, Normal 15 / 35, Strict 8 / 20
 (green / orange; beyond is red).
+
+## iPad
+`scripts/build-ipad.sh` builds *localdrum Stage* (`ipad/`, an XcodeGen project using LocaldrumKit) and installs it on
+every paired iPad; `scripts/build.sh --install` runs it too, so the iPad is updated with the Mac app. Once: connect
+the iPad over USB and tap **Trust**, turn on **Developer Mode** (Settings › Privacy & Security), and sign in to
+Xcode › Settings › Accounts with your Apple ID. With a free Apple ID an install lasts 7 days (it's renewed whenever
+the Mac app is installed with the iPad connected or paired). Needs `brew install xcodegen`.
+
+Connection: Bonjour (`_localdrum._tcp`) on the local network and Wi-Fi peer-to-peer only; WebSocket over TLS with a
+pre-shared key derived from the 6-digit pairing code (Apple's peer-to-peer pattern). Off until turned on; a new
+code in Settings locks out every iPad given the old one.
 
 ## Command line
 For you, scripts and AI agents. `<take>` is a take folder, its name (or the start of it), or `latest`.
@@ -149,8 +193,24 @@ localdrum list                          takes, newest first, with a one-line sum
 localdrum analyze <take> [--json] [--strict|--relaxed]
                                         timing report: overall, per drum, per bar
 localdrum export <take> [--to <dir>]    localcut hand-off files (default: <take>/localcut/)
-localdrum path                          where takes and settings live
+localdrum path                          where takes, songs, settings and your profile live
+localdrum status [--brief]              library, what's on screen in the app, your profile and journal (agents start here)
+localdrum songs [--json]                songs and charts
+localdrum chart show <song> [--bars 12-15] [--version N] [--mine] [--json]
+                                        a chart bar by bar, as drummers count (1 e & a); --json: notes to edit
+localdrum chart versions <song> [--mine]
+localdrum chart propose <song> <notes.json> [--bars a-b] [--mine] -m "what changed"
+                                        a new version (not in use) to compare and pick in the app
+localdrum chart new --title T --bpm N --bars N [--time 7/8] [--meters "9:4/4"] [--tempos "1:96, 17:120"]
+                    [--artist A] [--notes notes.json]
+localdrum chart time <song> "1:4/4, 9:7/8"       time signature changes
+localdrum chart tempo <song> "1:96, 17.3:120"    tempo changes (charts without a recording)
+localdrum chart import <file.musicxml|.xml|.mid> [--title T] [--artist A] [--source URL]
+localdrum chart export <song> --musicxml <out> [--version N] [--mine]
+localdrum takes [--song <song>] [--json] takes: timing, share of the chart's notes played, hardest bars
+localdrum space list | show <space> [--json] | new --title T [--about A] | add|remove <space> <song or take>… | plan <space> <plan.json>
 ```
+`<song>` is a song folder (or the start of it), part of its title, or `current` (on screen in the app).
 
 ## Where things are
 - Takes: `~/Movies/localdrum/<yyyy-MM-dd-HHmmss>/` (set `LOCALDRUM_TAKES` to change). Under ~/Movies so
@@ -159,6 +219,10 @@ localdrum path                          where takes and settings live
   `recording-partial.*` while unfinished), `stem-drums.m4a` / `stem-music.m4a` (the song split into its drums and
   the rest), `audio.json` (hits found in it), `charts/v001.json`… (chart versions),
   `proposals.json` (changes to review).
+- Your drummer profile, practice journal and the sources of imported exercises (kept by your agent, yours to
+  read and correct): `~/.config/localdrum/profile.md`, `journal.md`, `sources.md`.
+- Spaces: `~/Movies/localdrum/spaces/<name>/` — `space.json` (what's in it, plan, sessions), `journal.md` (notes and reviews).
+- What's on screen, for the agent: `~/Movies/localdrum/.app/context.json`.
 - Settings: `~/.config/localdrum/settings.json` (set `LOCALDRUM_HOME` to change); the drum plugin's settings and
   keys: `~/.config/localdrum/plugins/`.
 - File formats: [docs/take-format.md](docs/take-format.md).
@@ -227,8 +291,7 @@ LOCALDRUM_SELFTEST_CHART=/tmp/s.wav LOCALDRUM_TRANSCRIBER_SCRIPT=$PWD/transcribe
 See [CONTRIBUTING.md](CONTRIBUTING.md) and [AGENTS.md](AGENTS.md) for the rules (the latter also for AI agents working on the code).
 
 ## Roadmap
-See [TODO.md](TODO.md): rim / ride bell / pedal hi-hat, fixing a song's beat by hand, chart import, advice in
-words after a take, lessons and grooves with notation, iPad,
+See [TODO.md](TODO.md): Spaces (practice plans, guided sessions, review), editing notes by hand in the notation, a profile and progress page, rim / ride bell / pedal hi-hat, fixing a song's beat by hand, iPad,
 progress over weeks, localcut integration on the localcut side (drum sidecar, FCPXML markers).
 
 ## Licence

@@ -5,11 +5,36 @@ public struct ChartNote: Codable, Sendable, Hashable {
     public var pos: Double
     public var piece: DrumPiece
     public var velocity: Int
-    public init(pos: Double, piece: DrumPiece, velocity: Int) {
+    // What printed drum charts say about a note besides when and which drum — the MusicXML notions, by their
+    // MusicXML names. All optional: charts from recordings and older files have none.
+    /// sticking: "R", "L" or "B" (both hands), printed under the note (MusicXML: words, as MuseScore writes it)
+    public var sticking: String?
+    /// grace strokes before the note on the same drum: 1 = flam, 2 = drag, 3 = four-stroke ruff (MusicXML: grace)
+    public var grace: Int?
+    /// a roll: slashes through the stem (1 = eighths, 2 = sixteenths, 3 = thirty-seconds), 0 = buzz roll
+    /// (MusicXML: tremolo single / unmeasured); it lasts `length` beats
+    public var tremolo: Int?
+    /// how long the note is written, in beats (needed for rolls; kept from imports)
+    public var length: Double?
+    /// articulations and techniques, MusicXML names: accent, strong-accent, staccato, tenuto, fermata, ghost
+    /// (parenthesised head), open, half-muted (half-open hi-hat), stopped (closed, +), choke
+    public var marks: [String]?
+
+    public init(pos: Double, piece: DrumPiece, velocity: Int, sticking: String? = nil, grace: Int? = nil, tremolo: Int? = nil,
+                length: Double? = nil, marks: [String]? = nil) {
         self.pos = pos
         self.piece = piece
         self.velocity = velocity
+        self.sticking = sticking
+        self.grace = grace
+        self.tremolo = tremolo
+        self.length = length
+        self.marks = marks
     }
+
+    public func has(_ mark: String) -> Bool { marks?.contains(mark) == true }
+    /// anything beyond drum, time and velocity
+    public var isDecorated: Bool { sticking != nil || grace != nil || tremolo != nil || !(marks ?? []).isEmpty }
     /// identity for comparing charts: position (to 1/12 beat) and drum
     public var key: String { "\(Int((pos * 12).rounded())):\(piece.rawValue)" }
 }
@@ -27,13 +52,20 @@ public struct Chart: Codable, Sendable {
     public var notes: [ChartNote]
     /// made from the song's audio: which of its recordings (Recording 1, 2, …; see `SongFolder.recordings()`)
     public var recording: Int?
+    /// dynamics, words and hairpins over the music (MusicXML: direction)
+    public var directions: [ChartDirection]?
+    /// rehearsal marks written into the chart (nil: guessed from the playing, see `ScoreMarks.sections`)
+    public var sections: [ChartSection]?
 
-    public init(version: Int, parent: Int?, createdAt: Date = Date(), message: String, notes: [ChartNote], recording: Int? = nil) {
+    public init(version: Int, parent: Int?, createdAt: Date = Date(), message: String, notes: [ChartNote], recording: Int? = nil,
+                directions: [ChartDirection]? = nil, sections: [ChartSection]? = nil) {
         self.version = version
         self.parent = parent
         self.createdAt = createdAt
         self.message = message
         self.recording = recording
+        self.directions = directions?.isEmpty == true ? nil : directions?.sorted { $0.pos < $1.pos }
+        self.sections = sections?.isEmpty == true ? nil : sections?.sorted { $0.bar < $1.bar }
         self.notes = notes.sorted { ($0.pos, $0.piece.rawValue) < ($1.pos, $1.piece.rawValue) }
     }
 
@@ -59,13 +91,45 @@ public enum Quantizer {
         return b + q
     }
 
+    /// Many positions at once, as a drummer writes them: each beat is either straight sixteenths or eighth-note
+    /// triplets, never a mix (snapping note by note writes a beat with a sixteenth and a triplet in it whenever a
+    /// note is a little late). Which one comes from the beat's notes together and from the song's feel:
+    /// - straight songs (most): a beat is a triplet only if its notes fit triplets better *and* fill both triplet
+    ///   off-beats — one late note is a late sixteenth, not a triplet;
+    /// - triplet-feel songs (shuffles, 12/8: most off-beat notes sit on triplets): the other way round.
+    public static func quantize(_ positions: [Double]) -> [Double] {
+        func frac(_ p: Double, _ b: Double) -> Double { p - b }
+        // the beat each note belongs to: that of its nearest sixteenth (3.97 is beat 4's downbeat)
+        let beatOf = positions.map { floor(($0 * 4).rounded() / 4 + 1e-9) }
+        // the song's feel, from notes clearly off the eighths
+        var trip = 0, straight = 0
+        for (p, b) in zip(positions, beatOf) {
+            let f = frac(p, b), d4 = abs(f - (f * 4).rounded() / 4), d3 = abs(f - (f * 3).rounded() / 3)
+            if abs(f) < 0.08 || abs(f - 0.5) < 0.04 { continue }       // downbeats and eighths fit both
+            if d3 + 0.03 < d4 { trip += 1 } else if d4 + 0.03 < d3 { straight += 1 }
+        }
+        let tripletFeel = trip > straight
+        var out = positions
+        for (b, idx) in Dictionary(grouping: positions.indices, by: { beatOf[$0] }) {
+            let fs = idx.map { frac(positions[$0], b) }
+            let e4 = fs.reduce(0) { $0 + abs($1 - ($1 * 4).rounded() / 4) }
+            let e3 = fs.reduce(0) { $0 + abs($1 - ($1 * 3).rounded() / 3) }
+            let slots3 = Set(fs.map { Int(($0 * 3).rounded()) })
+            let triplet = tripletFeel
+                ? !(e4 + 0.03 * Double(fs.count) < e3)
+                : e3 + 0.03 * Double(fs.count) < e4 && slots3.contains(1) && slots3.contains(2)
+            for (i, f) in zip(idx, fs) { out[i] = b + (triplet ? (f * 3).rounded() / 3 : (f * 4).rounded() / 4) }
+        }
+        return out
+    }
+
     /// A take's hits as chart notes on a song grid (flams and double triggers on the same slot and drum collapse
     /// into one note, keeping the loudest).
     public static func notes(from hits: [Hit], song ref: SongRef, grid: Grid) -> [ChartNote] {
         var best: [String: ChartNote] = [:]
-        for h in hits {
-            guard let st = ref.songTime(h.t) else { continue }
-            let n = ChartNote(pos: quantize(grid.position(at: st)), piece: h.piece, velocity: h.velocity)
+        let timed = hits.compactMap { h in ref.songTime(h.t).map { (h, grid.position(at: $0)) } }
+        for (h, pos) in zip(timed.map(\.0), quantize(timed.map(\.1))) {
+            let n = ChartNote(pos: pos, piece: h.piece, velocity: h.velocity)
             if let old = best[n.key], old.velocity >= n.velocity { continue }
             best[n.key] = n
         }
@@ -100,10 +164,15 @@ public struct TakeVsChart: Sendable {
 public enum ChartCompare {
     /// Bars fully inside the song time the take covers.
     public static func coveredBars(_ ref: SongRef, grid: Grid, beatsPerBar: Int) -> [Int] {
+        coveredBars(ref, grid: grid, bars: BarMap(beatsPerBar: beatsPerBar))
+    }
+
+    public static func coveredBars(_ ref: SongRef, grid: Grid, bars map: BarMap) -> [Int] {
         var out: Set<Int> = []
         for r in ref.songRanges {
-            let a = Int(ceil(grid.position(at: r.lowerBound) / Double(beatsPerBar) - 1e-6))
-            let b = Int(floor(grid.position(at: r.upperBound) / Double(beatsPerBar) + 1e-6)) - 1
+            let p0 = grid.position(at: r.lowerBound), p1 = grid.position(at: r.upperBound)
+            var a = map.bar(at: p0); if abs(map.start(a) - p0) > 1e-6 { a += 1 }
+            let b = map.bar(at: p1 + 1e-6) - 1
             if b >= a { out.formUnion(a...b) }
         }
         return out.sorted()
@@ -114,16 +183,16 @@ public enum ChartCompare {
     /// are extra.
     public static func compare(take: Take, chart: Chart, song: Song, toleranceMs: Double = 70) -> TakeVsChart? {
         guard let ref = take.song, let grid = song.grid else { return nil }
-        let bpb = song.beatsPerBar
+        let map = song.bars
         let tol = toleranceMs / 1000
         let played: [(t: Double, piece: DrumPiece, vel: Int)] = take.hits.compactMap { h in
             ref.songTime(h.t).map { ($0, h.piece, h.velocity) }
         }
         var bars: [TakeVsChart.Bar] = []
-        for bar in coveredBars(ref, grid: grid, beatsPerBar: bpb) {
-            let t0 = grid.time(atPosition: Double(bar * bpb)) - tol
-            let t1 = grid.time(atPosition: Double((bar + 1) * bpb)) - tol
-            let expected = chart.notes(inBar: bar, beatsPerBar: bpb)
+        for bar in coveredBars(ref, grid: grid, bars: map) {
+            let t0 = grid.time(atPosition: map.start(bar)) - tol
+            let t1 = grid.time(atPosition: map.end(bar)) - tol
+            let expected = chart.notes(inBar: bar, bars: map)
             let inBar = played.filter { $0.t >= t0 && $0.t < t1 }
             let m = NoteMatch.match(expected: expected.map { (grid.time(atPosition: $0.pos), $0.piece) },
                                     played: inBar.map { ($0.t, $0.piece) }, tolerance: tol)
@@ -181,7 +250,7 @@ public enum Proposals {
                                 reference: [(t: Double, lane: Lane)] = [],
                                 maxSpreadMs: Double = 35) -> (proposals: [BarProposal], skipped: [Int: Skip]) {
         guard let ref = take.song, let grid = song.grid else { return ([], [:]) }
-        let bpb = song.beatsPerBar
+        let map = song.bars
         // the take as meant: latency and lean removed, matched to the chart, snapped, cleaned (TakeCorrection)
         let notes = TakeCorrection.notes(take, song: song, chart: chart, reference: reference)?.notes
             ?? Quantizer.notes(from: take.hits, song: ref, grid: grid)
@@ -189,11 +258,11 @@ public enum Proposals {
         let lean = lag + TakeCorrection.lean(TakeCorrection.clean(TakeCorrection.songHits(take, lag: lag)).kept, grid: grid)
         var out: [BarProposal] = []
         var skipped: [Int: Skip] = [:]
-        for bar in ChartCompare.coveredBars(ref, grid: grid, beatsPerBar: bpb) {
-            let lo = Double(bar * bpb), hi = Double((bar + 1) * bpb)
+        for bar in ChartCompare.coveredBars(ref, grid: grid, bars: map) {
+            let lo = map.start(bar), hi = map.end(bar)
             let mine = notes.filter { $0.pos >= lo - 1e-6 && $0.pos < hi - 1e-6 }
             guard !mine.isEmpty else { skipped[bar] = .empty; continue }
-            if let chart, BarProposal.hash(chart.notes(inBar: bar, beatsPerBar: bpb)) == BarProposal.hash(mine) {
+            if let chart, BarProposal.hash(chart.notes(inBar: bar, bars: map)) == BarProposal.hash(mine) {
                 skipped[bar] = .sameAsChart
                 continue
             }
@@ -275,9 +344,10 @@ public struct Exercise: Codable, Sendable, Hashable, Identifiable {
         baseBPM = song.bpm ?? 100
         self.speed = speed
         self.lanes = lanes
-        let start = Double(firstBar * song.beatsPerBar), end = Double((firstBar + bars) * song.beatsPerBar)
+        let map = song.bars
+        let start = map.start(firstBar), end = map.start(firstBar + bars)
         notes = chart.notes.filter { $0.pos >= start - 1e-6 && $0.pos < end - 1e-6 && lanes.includes($0.piece) }
-            .map { ChartNote(pos: $0.pos - start, piece: $0.piece, velocity: $0.velocity) }
+            .map { var n = $0; n.pos -= start; return n }
     }
 }
 

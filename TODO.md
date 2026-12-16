@@ -20,12 +20,34 @@
 - Charts from a recording of the whole song (process tap → recording.m4a → Demucs + ADTOF → clean-up), resumable
   recording, notification; from an audio file; or from your own take
 
+## Done (0.8)
+- Agent panel: the player's Claude Code or Codex beside every page, seeing what's on screen; the localdrum skill
+- CLI for the agent: `status`, `songs`, `chart show|versions|propose|new|import|export`, `takes`
+- Every chart change a proposal (new version not in use); charts without a recording (written, imported); click track
+- Import MusicXML and MIDI; drummer profile, practice journal, sources (Markdown, kept by the agent)
+- Charts written per beat as sixteenths or triplets (no mixed beats); notation fixed after triplets
+- iPad stage app: the Mac's screen on the music stand (chart + cursor, practice block, controls), local network, pairing code
+- Sessions: a cursor runs over the block's bars; the part is heard through the drum sound, sample-locked to the click ("Hear the part")
+- Spaces: charts, songs, takes and notes that belong together (Add to Space); optionally a plan of days and timed blocks (written by the agent), guided sessions (loop at the last clean
+  tempo, recorded, faster after clean loops), note + the agent's review and next-day changes, one conversation each;
+  sidebar as Spaces / Library / Metronome / Kit
+- Complete drum notation (MusicXML): meters and changes, tempo changes, rehearsal marks, dynamics / words /
+  hairpins, sticking, flams / drags / ruffs, rolls, articulations, hi-hat open / half / closed, chokes; cross-stick,
+  China, cowbell; repeats and jumps played out on import; flams and rolls played back
+
 ## Next
+- [ ] Session: wait mode (the loop waits for the right note)
+- [ ] Repeats kept as signs on the page (now written out); grace-note room in time-proportional spacing
+- [ ] Exercises (loop a bar) in odd meters: loops of non-whole quarter-note length
+- [ ] A profile and progress page in the app (profile.md, journal, best clean tempo per exercise)
+- [ ] Speed trainer for charts (start slower, +N % after M clean loops, as Soundslice / Melodics)
+- [ ] Beat grid for songs without drums (arranging): tempo from the music, or tapped
+- [ ] Chart vs the song's drum stem bar by bar (where a transcription is probably wrong), for the agent
 - [ ] Try with real players: tune judging windows, the free-play tracker on fills and rubato, double triggers
 - [ ] Hi-hat openness from CC4 (open/closed by pedal position, not only by note)
 - [ ] Grooves and exercises: a small built-in library (own content / CC-BY Groove MIDI Dataset patterns), judged
       note-by-note (missed / extra / wrong drum), with drum notation (VexFlow, MIT, in a web view)
-- [ ] Import MIDI files and rhythm-game drum charts (`.mid` PART DRUMS / `.chart`, CC0 spec)
+- [ ] Import rhythm-game drum charts (`.mid` PART DRUMS / `.chart`, CC0 spec)
 - [ ] Chart maker: try on real songs; rim / ride bell / pedal hi-hat (ADTOF can't tell them: relabel with a
       second model such as ADT_STR, CC BY-SA, on the drum stem); YourMT3+ as an alternative engine
 - [ ] Fix the downbeat / tempo of a song by hand; songs with tempo changes
@@ -43,6 +65,6 @@
 - [ ] Render the take with kit sounds to audio (offline AVAudioEngine) — clean drum audio for videos
 - [ ] localcut side: read `<stem>_drums.json` (sidecar in `work/drums/`), FCPXML markers for bars / misses,
       "cut lands on a hit" check, best-take picking
-- [ ] Agent skill (`skill/SKILL.md`) once the CLI settles
 - [ ] Live kit sounds on the Mac through the drum plugin (now: the basic GM kit)
-- [ ] iPad version (same LocaldrumKit)
+- [ ] iPad on its own (the kit over USB to the iPad, a copy of charts and spaces)
+- [ ] Stage: clock sync between Mac and iPad (now the cursor trails by the network delay, a few ms on Wi-Fi)

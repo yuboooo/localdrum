@@ -5,7 +5,7 @@ import PackageDescription
 
 let package = Package(
     name: "Localdrum",
-    platforms: [.macOS("26.0")],
+    platforms: [.macOS("26.0"), .iOS("26.0")],   // iOS: the iPad stage app (ipad/) uses LocaldrumKit
     products: [
         .library(name: "LocaldrumKit", targets: ["LocaldrumKit"]),
         .executable(name: "localdrum", targets: ["localdrum-cli"]),
@@ -13,6 +13,8 @@ let package = Package(
     dependencies: [
         // MIDI I/O: managed, auto-reconnecting CoreMIDI connections, Swift 6 (MIT)
         .package(url: "https://github.com/orchetect/swift-midi-io", from: "1.1.0"),
+        // the agent panel's terminal (MIT)
+        .package(url: "https://github.com/migueldeicaza/SwiftTerm", from: "1.2.0"),
     ],
     targets: [
         // pure model + analysis + file formats; no UI, no audio, fully testable
@@ -22,7 +24,8 @@ let package = Package(
         // the Mac app
         .executableTarget(
             name: "LocaldrumApp",
-            dependencies: ["LocaldrumKit", .product(name: "SwiftMIDIIO", package: "swift-midi-io")],
+            dependencies: ["LocaldrumKit", .product(name: "SwiftMIDIIO", package: "swift-midi-io"),
+                           .product(name: "SwiftTerm", package: "SwiftTerm")],
             path: "Sources/Localdrum"
         ),
         .testTarget(name: "LocaldrumKitTests", dependencies: ["LocaldrumKit"], path: "Tests/LocaldrumKitTests"),

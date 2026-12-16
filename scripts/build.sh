@@ -5,7 +5,7 @@
 #   scripts/build.sh --open       build and open
 set -e
 cd "$(dirname "$0")/.."
-VERSION=0.7.0
+VERSION=0.8.0
 swift build -c release
 APP=build/localdrum.app
 mkdir -p build && touch build/.metadata_never_index      # keep the build copy out of Spotlight / Launchpad
@@ -43,6 +43,8 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>CFBundleName</key><string>localdrum</string>
   <key>CFBundleDisplayName</key><string>localdrum</string>
   <key>CFBundleIdentifier</key><string>dev.localdrum.app</string>
+  <key>NSLocalNetworkUsageDescription</key><string>localdrum shows your chart on your iPad on the music stand (Settings › iPad).</string>
+  <key>NSBonjourServices</key><array><string>_localdrum._tcp</string></array>
   <key>CFBundleExecutable</key><string>localdrum-app</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleIconFile</key><string>AppIcon</string>
@@ -68,5 +70,18 @@ if [[ "$1" == "--install" ]]; then
   mkdir -p ~/Applications && rm -rf ~/Applications/localdrum.app && mv "$APP" ~/Applications/
   mkdir -p ~/.local/bin && ln -sf ~/Applications/localdrum.app/Contents/MacOS/localdrum ~/.local/bin/localdrum
   echo "installed ~/Applications/localdrum.app and ~/.local/bin/localdrum"
+  # the agent skill, for Claude Code and Codex (whichever is installed): a link to this repository's skill/
+  REPO="$PWD"
+  for ag in claude codex; do
+    command -v "$ag" >/dev/null || continue
+    if [[ $ag == claude ]]; then dir="$HOME/.claude/skills"; else dir="${CODEX_HOME:-$HOME/.codex}/skills"; fi
+    dst="$dir/localdrum"
+    if [[ -e "$dst" || -L "$dst" ]] && [[ "$(readlink "$dst")" != "$REPO/skill" ]]; then
+      echo "!! $dst exists and isn't this repository's skill — left as it is"; continue
+    fi
+    mkdir -p "$dir" && ln -sfn "$REPO/skill" "$dst" && echo "skill: $dst → $REPO/skill"
+  done
+  # the iPad stage app, when an iPad is paired (renews a free account's 7-day install with every update)
+  [[ -n "$LOCALDRUM_NO_IPAD" ]] || scripts/build-ipad.sh || echo "iPad: not updated (see above)"
 fi
 if [[ "$1" == "--open" ]]; then open "$APP"; fi

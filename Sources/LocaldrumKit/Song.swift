@@ -80,6 +80,10 @@ public struct Song: Codable, Sendable, Hashable, Identifiable {
     public var currentVersion: Int?
     /// "my chart" — the song as you play it, built from your takes — version in use (nil: none yet)
     public var myVersion: Int?
+    /// time signature changes (nil: `beatsPerBar`/4 throughout). `beatsPerBar` is the first bar's length in quarters.
+    public var meters: [MeterChange]?
+    /// tempo changes of a chart without a recording (its beats are made from these; nil: one tempo)
+    public var tempos: [TempoChange]?
 
     public init(id: String, title: String, artist: String, duration: Double, createdAt: Date = Date(),
                 beats: [Double] = [], beatsPerBar: Int = 4, beatsSource: String? = nil, currentVersion: Int? = nil) {
@@ -99,9 +103,26 @@ public struct Song: Codable, Sendable, Hashable, Identifiable {
         guard beats.count > 1 else { return nil }
         return 60 * Double(beats.count - 1) / (beats.last! - beats.first!)
     }
+    /// where bars start, with the time signature changes
+    public var bars: BarMap { BarMap(beatsPerBar: beatsPerBar, changes: meters) }
     public var barCount: Int {
         guard let g = grid else { return 0 }
-        return max(0, Int(ceil(g.position(at: duration) / Double(beatsPerBar))))
+        let end = g.position(at: duration), b = bars
+        let last = b.bar(at: end)
+        return max(0, abs(b.start(last) - end) < 1e-3 ? last : last + 1)
+    }
+
+    /// Beat times for a chart without a recording: one per quarter note from 0 to `quarters`, at the tempo map.
+    public static func beats(quarters: Double, tempos: [TempoChange]) -> [Double] {
+        let t = tempos.sorted { $0.pos < $1.pos }
+        var out: [Double] = [0], time = 0.0
+        let n = Int(ceil(quarters - 1e-6))
+        for q in 0..<max(1, n) {
+            let bpm = t.last { $0.pos <= Double(q) + 1e-6 }?.bpm ?? t.first?.bpm ?? 120
+            time += 60 / max(20, min(400, bpm))
+            out.append((time * 10000).rounded() / 10000)
+        }
+        return out
     }
 }
 

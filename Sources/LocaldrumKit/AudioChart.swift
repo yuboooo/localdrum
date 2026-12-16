@@ -138,8 +138,9 @@ public enum ChartCleanup {
         // 1. snap, one per (slot, piece)
         struct N { var pos: Double; var piece: DrumPiece; var vel: Int; var conf: Double }
         var best: [String: N] = [:]
-        for a in raw {
-            let n = N(pos: Quantizer.quantize(grid.position(at: a.t)), piece: a.piece, vel: a.velocity, conf: a.confidence)
+        let snapped = Quantizer.quantize(raw.map { grid.position(at: $0.t) })
+        for (a, pos) in zip(raw, snapped) {
+            let n = N(pos: pos, piece: a.piece, vel: a.velocity, conf: a.confidence)
             let key = ChartNote(pos: n.pos, piece: n.piece, velocity: 0).key
             if let old = best[key], old.conf >= n.conf { continue }
             best[key] = n

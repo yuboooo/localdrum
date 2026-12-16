@@ -6,8 +6,16 @@
 //   localdrum export <take> [--to <dir>]   localcut hand-off: <stem>_beats.json, <stem>_drums.json, <stem>.mid
 //                                          (default: <take>/localcut/)
 //   localdrum path                         where takes and settings live
+//   localdrum status [--brief]             library, what's on screen in the app, the player's files (agents: start here)
+//   localdrum songs [--json]               songs and charts
+//   localdrum chart show|versions|propose|new|import|export …
+//                                          read a chart, change it (a new version, not in use), write or import one
+//   localdrum space list|show|new|add|remove|plan …   spaces: things that belong together; optionally a plan
+//   localdrum takes [--song <song>] [--json]
+//                                          takes with timing and how much of the chart they got right
 //
-// <take> is a take folder, its name (or a prefix of it), or "latest".
+// <take> is a take folder, its name (or a prefix of it), or "latest". <song> is a song folder (or a prefix), part of
+// its title, or "current" (on screen in the app). `localdrum chart` alone lists its subcommands.
 import Foundation
 import LocaldrumKit
 
@@ -104,7 +112,16 @@ case "clean-transcription":
 
 case "path":
     print("takes:    \(Paths.takesRoot.path)")
+    print("songs:    \(SongLibrary.root().path)")
     print("settings: \(Paths.settingsFile.path)")
+    print("profile:  \(PlayerFiles.profile.path)")
+    print("journal:  \(PlayerFiles.journal.path)")
+
+case "status": statusCommand(rest)
+case "songs": songsCommand(rest)
+case "chart": chartCommand(rest)
+case "takes": takesCommand(rest)
+case "space": spaceCommand(rest)
 
 default:
     print("""
@@ -113,7 +130,13 @@ default:
       localdrum analyze <take> [--json] [--strict|--relaxed]
       localdrum export <take> [--to <dir>]
       localdrum path
+      localdrum status [--brief]
+      localdrum songs [--json]
+      localdrum chart show|versions|propose|new|import|export …   (localdrum chart: details)
+      localdrum takes [--song <song>] [--json]
+      localdrum space list|show|new|add|remove|plan …   (localdrum space: details)
     <take>: a take folder, its name (or a prefix), or "latest".
+    <song>: a song folder (or a prefix), part of its title, or "current".
     """)
     if let a = argv.first, !["help", "--help", "-h"].contains(a) { exit(2) }
 }

@@ -34,6 +34,18 @@ func songTake(bars: Int = 8, offset: Double = 10, jitterMs: Double = 2, skipKick
     #expect(Quantizer.quantize(3.97) == 4.0)
 }
 
+@Test func beatsAreStraightOrTripletNeverMixed() {
+    // straight song: a late sixteenth next to one on time stays a sixteenth; a lone late note too
+    let straight = Quantizer.quantize([0, 0.5, 1.25, 1.34, 2.0, 2.35, 3, 3.25, 3.5, 3.75, 4.25, 4.75, 5.25])
+    #expect(straight[3] == 1.25 && straight[5] == 2.25)
+    // a real triplet fill (both off-beats) in a straight song is written as one
+    let fill = Quantizer.quantize([0.25, 0.75, 1.25, 1.75, 2, 2.33, 2.68])
+    #expect(fill[5] == 2 + 1.0 / 3 && abs(fill[6] - (2 + 2.0 / 3)) < 1e-9)
+    // shuffle feel: off-beats on triplets stay triplets even alone
+    let shuffle = Quantizer.quantize([0, 0.66, 1, 1.67, 2, 2.68, 3, 3.3])
+    #expect(abs(shuffle[1] - 2.0 / 3) < 1e-9 && abs(shuffle[7] - (3 + 1.0 / 3)) < 1e-9)
+}
+
 @Test func firstTakeMakesGridAndProposals() throws {
     let root = FileManager.default.temporaryDirectory.appending(path: "ld-songs-\(UUID().uuidString)")
     let take = songTake()

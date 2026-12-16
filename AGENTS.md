@@ -9,20 +9,38 @@
   `ChartCleanup`, draft → v1), `SeamAligner.swift` (sample-accurate seams in recordings), `TakeCorrection.swift`
   (a take as meant: latency + lean removed, matched to the chart, snapped, cleaned; tightened versions),
   `Recordings.swift` (a song's numbered recordings),
-  `Score.swift` (chart heading, accents / ghost notes, section marks), `MusicXML.swift` (MusicXML 4.0 export).
+  `Score.swift` (chart heading, accents / ghost notes, section marks), `MusicXML.swift` (MusicXML 4.0 export),
+  `ChartEditing.swift` (every change a new version not in use; charts without a recording; tempo and time
+  signature maps), `ChartImport.swift` (MusicXML / MIDI in, repeats and jumps played out), `Meter.swift` (time
+  signatures, `BarMap` — always find bars through it, never `pos / beatsPerBar`; tempo changes, directions,
+  rehearsal marks), `Performance.swift` (flams, drags, rolls as the strokes that play), `Stage.swift` + `StageTLS.swift` (the iPad stage: messages, connection), `Space.swift` (spaces: what's in them, plan of
+  days and blocks, sessions; `SpaceLibrary`), `AgentContext.swift` (what's on screen → `.app/context.json`; the player's profile,
+  journal, sources).
   No UI, no audio: everything here is unit-tested.
-- `Sources/localdrum-cli/` — the `localdrum` command (`list`, `analyze`, `export`, `path`).
+- `Sources/localdrum-cli/` — the `localdrum` command (`list`, `analyze`, `export`, `path`, `status`, `songs`,
+  `chart …`, `takes`, `space …`; `Library.swift`, `Spaces.swift`): what the agent works through.
+- `skill/` — the agent skill (`SKILL.md`), linked into `~/.claude/skills` and `~/.codex/skills` by
+  `scripts/build.sh --install`. Using localdrum as the player's agent is that file's job; this one is for
+  changing the code.
 - `Sources/Localdrum/` — the Mac app (target `LocaldrumApp`; SwiftUI, macOS 26): `AppModel` (state, recording,
   calibration, exercises), `AudioEngine` (metronome + kit sounds), `MIDIInput` (SwiftMIDI), `Camera` (capture →
   AVAssetWriter), `NowPlaying` (Spotify's scripting interface: track + position only), `AppAudioTap` (Core Audio
   process tap of the music app), `ChartMaker` (pieces of the song → chart maker process → `SongLibrary.addAudio`),
   `PluginDrums` (the user's drum instrument plugin, rendered offline; key maps in `PluginKeys`, velocities in `Dynamics`), `ChartPlayer` (chart playback; with the recording the drums are pre-rendered by `ChartRenderer` and played on the
   same audio timeline — never schedule them with timers against a recording), MIDI out to the kit,
+  `AgentPanel` (the player's Claude Code / Codex in a SwiftTerm terminal, as in localcut), `AgentLink` (context
+  out, library changes in), `ClickTrack` (the click as a track for charts without a recording), `NewChartView`, `SpaceViews` (space page,
+  guided session, library and takes lists), `StageServer` (the iPad stage: listener, pairing code in the Keychain, what pages publish), `SessionRunner` (a day played block by block: exercise loop, take,
+  tempo steps on clean loops),
   `Transport` (song player UI: waveform scrubber, loop, speed, mix), `NotationView` (WKWebView + `Resources/notation/notation.html`, VexFlow; the same page lays out PDF pages for `ScoreExport`), views (`PracticeView`,
   `TakeView`, `SongView`, `KitView`, `SettingsView`).
 - `transcriber/` — the chart maker (Python, own environment; `scripts/install-transcriber.sh`): Demucs separation +
   ADTOF hits (or the built-in NMF finder) in `localdrum_transcribe.py` (`--serve` for the app), `evaluate.py`
   (F1 against a truth file — smoke tests only), `tune.py` (dev tool for the built-in finder). `scripts/render-test-song.swift` renders test songs with known drums.
+- `ipad/` — *localdrum Stage*, the iPad app (XcodeGen `project.yml`; `StageClient`: Bonjour browse, TLS-PSK
+  connection, messages; `StageViews`: pairing, the chart page, controls). Shares `Stage.swift` / `StageTLS.swift`
+  (messages, connection parameters) with the Mac's `StageServer`. `scripts/build-ipad.sh` builds and installs.
+  Never widen the listener beyond the local network or drop the TLS-PSK.
 - `Tests/LocaldrumKitTests/` — Swift Testing. `scripts/build.sh` — app bundle. `scripts/fake-kit.swift` — virtual kit.
 - `docs/take-format.md` — every file format. `docs/drum-sound.md` — the drum plugin SOP (players and agents).
 
@@ -63,6 +81,11 @@
   (`~/.config/localdrum/kits/*.json`).
 - **Drum sound comes from the user's plugin.** Don't bundle or download sample libraries; host the Audio Unit the
   user chose (`PluginDrums`), the Mac's GM kit as the fallback.
+- **The agent works through the CLI.** No MCP server, no second implementation: anything the agent should be able
+  to do is a `localdrum` command (with `--json` where it reads data) and a row in `skill/SKILL.md`. Agents change
+  charts only as proposals (new versions not in use). Claude Code and Codex are both supported — don't hard-code one.
+- **No home-made formats or methods where a standard exists.** Charts in and out: MusicXML, MIDI; notation as
+  printed charts are set; scoring and practice advice from published practice (cite it in the skill).
 - **License: GPL-3.0-only.** Code you copy must be GPLv3-compatible, with its notice added to
   THIRD_PARTY_NOTICES.md. Non-commercial or unlicensed code (e.g. ADTOF models, repos without a licence) may be
   read for ideas only.
@@ -80,6 +103,8 @@ library.
 `LOCALDRUM_SELFTEST_PLUGIN=<name>` (with a temporary `LOCALDRUM_HOME`) loads that drum plugin, reports what it
 looks like, renders every drum once to `/tmp/ld-plugin.caf` and quits (`…_WINDOW=1` also opens its window,
 `…_SCAN=1` plays every key) — see docs/drum-sound.md › For agents.
+`LOCALDRUM_SHOW=space:<folder>` opens a space (`LOCALDRUM_SESSION=1`: its session's first screen; don't start it
+in tests — it clicks and records); `LOCALDRUM_SHOW=library` the library.
 `LOCALDRUM_COMPARE=<version>` and `LOCALDRUM_TAB=chart|recordings|takes|review` (with `LOCALDRUM_SHOW=song:<folder>`)
 open the song comparing that version, or on that tab.
 `LOCALDRUM_SELFTEST_EXPORT=<song folder>[:mine]` writes that chart to `/tmp/ld-chart.pdf` and `.musicxml` (read-only

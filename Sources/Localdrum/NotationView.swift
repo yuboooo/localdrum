@@ -6,13 +6,28 @@ import WebKit
 struct NotationView: NSViewRepresentable {
     struct Bar: Encodable {
         var index: Int
+        /// where it starts (quarter notes from beat 0) and how long it is; its time signature (shown when `time`);
+        /// how its beats group (quarter notes each: [1, 1, 1, 1] in 4/4, [1.5, 1.5] in 6/8, [1, 1, 1.5] in 7/8)
+        var start: Double = 0
+        var len: Double = 4
+        var num = 4, den = 4
+        var groups: [Double] = [1, 1, 1, 1]
+        var time = false
+        /// a tempo change in this bar (shown over it); its rehearsal mark; dynamics, words, hairpins (pos in the bar)
+        var tempo: Double?
+        var label: String?
+        var dirs: [Dir] = []
+        struct Dir: Encodable { var pos: Double; var kind: String; var text: String }
         var notes: [Note]
         /// "pending" (a change to review), "trouble" (keeps going wrong) or nil
         var state: String?
         /// comparing two versions: notes of the other version that this one doesn't have (drawn as faint red heads)
         var removed: [Note] = []
         /// mark: "accent" or "ghost" (ScoreMarks), nil for a plain note; added: not in the version compared with
-        struct Note: Encodable { var pos: Double; var piece: String; var mark: String?; var added: Bool? }
+        struct Note: Encodable {
+            var pos: Double; var piece: String; var mark: String?; var added: Bool?
+            var sticking: String? = nil; var grace: Int? = nil; var tremolo: Int? = nil; var marks: [String]? = nil
+        }
     }
 
     /// Everything the page draws from: the bars and, for a complete chart, its heading and section marks.
@@ -56,43 +71,82 @@ struct NotationView: NSViewRepresentable {
     /// listed as removed (same drum within 1/12 beat counts as the same note).
     static func bars(chart: Chart, song: Song, pending: Set<Int>, trouble: Set<Int>, differs: Set<Int> = [],
                      against: Chart? = nil) -> [Bar] {
-        let bpb = song.beatsPerBar
-        let count = max(song.barCount, (chart.notes.map { Int(floor($0.pos / Double(bpb))) }.max() ?? -1) + 1)
+        let map = song.bars
+        let count = max(song.barCount, (chart.notes.map { map.bar(at: $0.pos) }.max() ?? -1) + 1)
         guard count > 0 else { return [] }
         let marks = ScoreMarks.marks(chart.notes)
         let otherKeys = against.map { Set($0.notes.map(\.key)) }
         let ownKeys = Set(chart.notes.map(\.key))
+        let labels = Dictionary(ScoreMarks.labels(chart, bars: map, barCount: count).map { ($0.bar, $0.label) }, uniquingKeysWith: { a, _ in a })
+        let tempos = song.tempos ?? []
+        let dirs = chart.directions ?? []
         return (0..<count).map { b in
-            let rel = { (n: ChartNote) in n.pos - Double(b * bpb) }
+            let start = map.start(b), end = map.end(b), meter = map.meter(b)
+            let rel = { (n: ChartNote) in n.pos - start }
             let removed = against.map { o in
-                o.notes(inBar: b, beatsPerBar: bpb).filter { !ownKeys.contains($0.key) }
+                o.notes(inBar: b, bars: map).filter { !ownKeys.contains($0.key) }
                     .map { Bar.Note(pos: rel($0), piece: $0.piece.rawValue, mark: nil, added: nil) }
             } ?? []
-            let notes = chart.notes(inBar: b, beatsPerBar: bpb).map { n in
+            let notes = chart.notes(inBar: b, bars: map).map { n in
                 Bar.Note(pos: rel(n), piece: n.piece.rawValue, mark: marks[n]?.rawValue,
-                         added: otherKeys.map { keys in keys.contains(n.key) ? nil : true } ?? nil)
+                         added: otherKeys.map { keys in keys.contains(n.key) ? nil : true } ?? nil,
+                         sticking: n.sticking, grace: n.grace, tremolo: n.tremolo, marks: n.marks)
             }
             let changed = !removed.isEmpty || notes.contains { $0.added == true }
-            return Bar(index: b, notes: notes,
-                       state: pending.contains(b) ? "pending" : trouble.contains(b) ? "trouble"
-                           : (differs.contains(b) || changed) ? "diff" : nil,
-                       removed: removed)
+            let unit = 4 / Double(max(1, meter.beatType))
+            var bar = Bar(index: b, notes: notes,
+                          state: pending.contains(b) ? "pending" : trouble.contains(b) ? "trouble"
+                              : (differs.contains(b) || changed) ? "diff" : nil,
+                          removed: removed)
+            bar.start = start; bar.len = end - start; bar.num = meter.beats; bar.den = meter.beatType
+            bar.groups = meter.groups.map { Double($0) * unit }
+            bar.time = map.changes(at: b)
+            bar.tempo = b == 0 ? nil : tempos.first { $0.pos >= start - 1e-6 && $0.pos < end - 1e-6 }?.bpm
+            bar.label = labels[b]
+            bar.dirs = dirs.filter { $0.pos >= start - 1e-6 && $0.pos < end - 1e-6 }.map { Bar.Dir(pos: $0.pos - start, kind: $0.kind, text: $0.text) }
+            return bar
         }
     }
 
     /// The heading of a chart: title, artist, who transcribed it, tempo.
     static func info(song: Song, transcriber: String?) -> ScoreInfo {
-        ScoreInfo(title: song.title, artist: song.artist, transcriber: transcriber, bpm: song.bpm, beatsPerBar: song.beatsPerBar)
+        ScoreInfo(title: song.title, artist: song.artist, transcriber: transcriber, bpm: song.tempos?.first?.bpm ?? song.bpm,
+                  beatsPerBar: song.beatsPerBar, meters: song.meters, tempos: song.tempos)
+    }
+
+    /// The page's `render(…)` argument as JSON (for the iPad, which sets its own width).
+    static func payloadJSON(bars: [Bar], beatsPerBar: Int, selected: Int?, beats: [Double], info: ScoreInfo?, sections: [Int]) -> String? {
+        let p = Payload(bars: bars, beatsPerBar: beatsPerBar, selected: selected, width: 0, beats: beats, info: info, sections: sections, print: nil)
+        let enc = JSONEncoder(); enc.outputFormatting = .sortedKeys
+        return (try? enc.encode(p)).flatMap { String(data: $0, encoding: .utf8) }
     }
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    /// Says when its width settles on a new value (the chart is laid out for a width).
+    final class SizedWebView: WKWebView {
+        var onWidth: (() -> Void)?
+        private var lastWidth = 0.0
+        private var pending: DispatchWorkItem?
+        override func setFrameSize(_ s: NSSize) {
+            super.setFrameSize(s)
+            guard abs(s.width - lastWidth) > 8 else { return }
+            lastWidth = s.width
+            pending?.cancel()
+            let w = DispatchWorkItem { [weak self] in self?.onWidth?() }
+            pending = w
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25, execute: w)
+        }
+    }
 
     func makeNSView(context: Context) -> WKWebView {
         let cfg = WKWebViewConfiguration()
         cfg.userContentController.add(context.coordinator, name: "bar")
         cfg.userContentController.add(context.coordinator, name: "ready")
         cfg.userContentController.add(context.coordinator, name: "space")
-        let web = WKWebView(frame: .zero, configuration: cfg)
+        let web = SizedWebView(frame: .zero, configuration: cfg)
+        let c = context.coordinator
+        web.onWidth = { [weak c] in c?.push() }     // laid out again when the page gets narrower or wider (agent panel, window)
         web.setValue(false, forKey: "drawsBackground")
         if let url = Bundle.main.resourceURL?.appending(path: "notation/notation.html") ?? Self.devURL {
             web.loadFileURL(url, allowingReadAccessTo: url.deletingLastPathComponent())
