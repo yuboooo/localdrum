@@ -64,10 +64,25 @@ PLIST
 # A stable signature matters: macOS ties permissions (camera, System Audio Recording, …) to it, and an ad-hoc
 # signature changes with every build, so each build would ask again — or silently not get the sound.
 IDENTITY="${LOCALDRUM_SIGN_IDENTITY:-$(security find-identity -p codesigning -v 2>/dev/null | grep -m1 'Apple Development' | awk '{print $2}')}"
-codesign --force --sign "${IDENTITY:--}" "$APP" >/dev/null 2>&1 || codesign --force --sign - "$APP" >/dev/null 2>&1 || true
+if ! codesign --force --sign "${IDENTITY:--}" "$APP"; then
+  codesign --force --sign - "$APP"
+fi
+codesign --verify --deep --strict "$APP"
 echo "built $PWD/$APP"
 if [[ "$1" == "--install" ]]; then
-  mkdir -p ~/Applications && rm -rf ~/Applications/localdrum.app && mv "$APP" ~/Applications/
+  mkdir -p ~/Applications
+  # Swap on the same volume. A failed rename leaves the installed version untouched.
+  swift - "$APP" "$HOME/Applications/localdrum.app" <<'SWIFT'
+import Darwin
+let source = CommandLine.arguments[1], destination = CommandLine.arguments[2]
+if renamex_np(source, destination, UInt32(RENAME_EXCL)) != 0 {
+    guard errno == EEXIST, renamex_np(source, destination, UInt32(RENAME_SWAP)) == 0 else {
+        perror("install localdrum")
+        exit(1)
+    }
+}
+SWIFT
+  rm -rf "$APP"
   mkdir -p ~/.local/bin && ln -sf ~/Applications/localdrum.app/Contents/MacOS/localdrum ~/.local/bin/localdrum
   echo "installed ~/Applications/localdrum.app and ~/.local/bin/localdrum"
   # the agent skill, for Claude Code and Codex (whichever is installed): a link to this repository's skill/
