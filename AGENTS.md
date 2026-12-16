@@ -91,6 +91,10 @@
   read for ideas only.
 
 ## Before you finish
+- Commit completed source changes locally in Git. Keep only one installed Mac app at
+  `~/Applications/localdrum.app` and remove temporary app copies after a successful update.
+  Use Git history for previous versions.
+
 ```bash
 swift test
 scripts/build.sh                                   # if Sources/Localdrum changed
