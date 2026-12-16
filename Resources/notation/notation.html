@@ -15,7 +15,9 @@
   #score { padding: 8px 12px 24px; position: relative; }
   /* the playback cursor: its own composited layer, so moving it never repaints the score */
   #cursor { position: absolute; left: 0; top: 0; width: 28px; height: 70px; pointer-events: none; visibility: hidden;
-            background: linear-gradient(90deg, rgba(10,132,255,0), rgba(10,132,255,.28), rgba(10,132,255,0)); will-change: transform; }
+            background: linear-gradient(90deg, rgba(10,132,255,0), rgba(10,132,255,.18), rgba(10,132,255,0)); will-change: transform; }
+  #cursor::after { content: ""; position: absolute; inset: 0 13px; background: #006bd6; border-radius: 1px; }
+  @media (prefers-color-scheme: dark) { #cursor::after { background: #61b5ff; } }
   svg { overflow: visible; }
   .empty { color: #888; padding: 24px; font-size: 14px; }
   .head { padding: 10px 6px 0; margin-bottom: 26px; font-family: 'Iowan Old Style', 'New York', ui-serif, Georgia, serif; }
@@ -72,7 +74,8 @@ function split(n) { const out = []; while (n > 0) { const v = VALUES.find(v => v
 let state = null;      // last data
 let layout = [];       // per bar: {x, w, y, bar, span}
 let events = [];       // drawn notes: {beat (absolute), x, els}
-let cursor = null, barMark = null, svgDx = 0, svgDy = 0, scoreTop = 0;   // the score's offset inside #score (svg has no offsetLeft)
+let loopLayer = null;
+let cursor = null, svgDx = 0, svgDy = 0, scoreTop = 0;   // the score's offset inside #score (svg has no offsetLeft)
 let clock = { pos: 0, perf: 0, speed: 1, playing: false, loop: null };
 let raf = null, lastLine = -1, lit = [];
 const PAD = 10;
@@ -296,16 +299,18 @@ function drawItem(ctx, svg, it, k, x, y, w, first, data, track) {
   const bpb = b0.len || data.beatsPerBar || 4;
   if (track) {
     const bg = it.bars.find(b => b.state)?.state;
-    if (bg || it.bars.some(b => b.index === data.selected)) {
-      const r = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+    function shade(fill, trouble = false) {
+      const r = document.createElementNS(svg.namespaceURI, 'rect');
       r.setAttribute('x', x); r.setAttribute('y', y + 24); r.setAttribute('width', w); r.setAttribute('height', 70);
-      r.setAttribute('rx', 6);
-      if (bg === 'trouble') r.setAttribute('class', 'trouble-highlight');
-      r.setAttribute('fill', bg === 'pending' ? 'rgba(10,132,255,0.14)' : bg === 'trouble' ? 'rgba(255,149,0,0.18)'
-        : bg === 'diff' ? 'rgba(175,82,222,0.13)' : 'transparent');
-      if (it.bars.some(b => b.index === data.selected)) { r.setAttribute('stroke', '#0a84ff'); r.setAttribute('stroke-width', '2'); }
+      r.setAttribute('stroke', 'none'); // VexFlow sets the root SVG stroke to the staff colour.
+      r.setAttribute('fill', fill);
+      if (trouble) r.setAttribute('class', 'trouble-highlight');
       svg.insertBefore(r, svg.firstChild);
     }
+    if (bg === 'pending') shade('rgba(10,132,255,0.14)');
+    if (bg === 'trouble') shade('rgba(255,149,0,0.18)', true);
+    if (bg === 'diff') shade('rgba(175,82,222,0.13)');
+    if (it.bars.some(b => b.index === data.selected)) shade('rgba(10,132,255,0.16)');
   }
   const stave = new VF.Stave(x, y + 10, w);
   stave.setNumLines(5);
@@ -334,7 +339,7 @@ function drawItem(ctx, svg, it, k, x, y, w, first, data, track) {
     ctx.restore();
   }
   const nx = stave.getNoteStartX() + PAD, nw = stave.getNoteEndX() - stave.getNoteStartX() - PAD * 2;
-  if (track) it.bars.forEach(b => layout.push({ bar: b.index, bar0: b0.index, x: nx, w: nw, y: y + 10, span: it.bars.length,
+  if (track) it.bars.forEach(b => layout.push({ bar: b.index, bar0: b0.index, left: x, width: w, x: nx, w: nw, y: y + 10, span: it.bars.length,
     start: b.start, len: b.len, first: it.bars[0].start, total: it.bars.reduce((s, q) => s + q.len, 0) }));
 
   if (it.kind === 'rest') {
@@ -457,6 +462,7 @@ function render(data) {
   state = data;
   const el = document.getElementById('score');
   el.innerHTML = '';
+  loopLayer = null;
   layout = [];
   events = [];
   lit = [];
@@ -515,7 +521,11 @@ function render(data) {
   const sr = svg.getBoundingClientRect(), er = el.getBoundingClientRect();
   svgDx = sr.left - er.left; svgDy = sr.top - er.top;
   scoreTop = er.top + window.scrollY;
-  barMark = null;
+  loopLayer = document.createElementNS(svg.namespaceURI, 'g');
+  loopLayer.setAttribute('stroke', 'none');
+  loopLayer.setAttribute('pointer-events', 'none');
+  svg.insertBefore(loopLayer, svg.firstChild);
+  drawLoop();
   lastLine = -1;
   window.scrollTo(0, keepScroll);
   draw();
@@ -646,6 +656,36 @@ function beatAt(t) {                          // song seconds → beat position 
   return lo + (t - b[lo]) / (b[lo + 1] - b[lo]);
 }
 
+// Keep the loop visible when paused. Join adjacent bars across each system,
+// splitting a compressed rest proportionally if only part of it loops.
+function drawLoop() {
+  if (!loopLayer) return;
+  loopLayer.replaceChildren();
+  if (!clock.loop) return;
+  const [start, end] = clock.loop.map(beatAt);
+  const rows = [];
+  for (const b of layout) {
+    if (b.start + b.len <= start + 1e-6 || b.start >= end - 1e-6) continue;
+    const left = b.left + b.width * (b.start - b.first) / b.total;
+    const right = left + b.width * b.len / b.total;
+    const row = rows[rows.length - 1];
+    if (row && row.y === b.y) row.right = right;
+    else rows.push({ left, right, y: b.y });
+  }
+  for (const { left, right, y } of rows) {
+    for (const [offset, height, opacity] of [[14, 76, dark ? .19 : .09], [89, 2, .55]]) {
+      const rect = document.createElementNS(loopLayer.namespaceURI, 'rect');
+      rect.setAttribute('x', left);
+      rect.setAttribute('y', y + offset);
+      rect.setAttribute('width', right - left);
+      rect.setAttribute('height', height);
+      rect.setAttribute('fill', dark ? '#61b5ff' : '#087aff');
+      rect.setAttribute('fill-opacity', opacity);
+      loopLayer.appendChild(rect);
+    }
+  }
+}
+
 function nowPos() {
   if (!clock.playing) return clock.pos;
   let t = clock.pos + (performance.now() - clock.perf) / 1000 * clock.speed;
@@ -657,7 +697,9 @@ function nowPos() {
 // pos: song seconds, playing, speed, loop: [a, b] or null; visible: show the cursor at all
 function setClock(c) {
   if (c.playing && !clock.playing) lastLine = -1;
+  const previous = clock.loop;
   clock = { pos: c.pos, perf: performance.now(), speed: c.speed || 1, playing: !!c.playing, loop: c.loop || null, visible: c.visible };
+  if (previous?.[0] !== clock.loop?.[0] || previous?.[1] !== clock.loop?.[1]) drawLoop();
   if (!raf) raf = requestAnimationFrame(frame);
 }
 
