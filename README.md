@@ -8,7 +8,7 @@ MIDI, the click and the camera are captured on the same clock, so clicking any h
 Takes hand off to localcut (a companion local video editor) for editing drum videos cut to what you actually
 played.
 
-> Status: 0.8 — early. macOS 26+ on Apple Silicon. GPL-3.0.
+> Status: 0.9.1 — early. macOS 26+ on Apple Silicon. GPL-3.0.
 
 ## What it does
 - **Live timing** — lanes per drum (crash, ride, hi-hat, toms, snare, kick), each hit coloured green / orange / red
