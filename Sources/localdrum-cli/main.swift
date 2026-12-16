@@ -8,7 +8,7 @@
 //   localdrum path                         where takes and settings live
 //   localdrum status [--brief]             library, what's on screen in the app, the player's files (agents: start here)
 //   localdrum songs [--json]               songs and charts
-//   localdrum chart show|versions|propose|new|import|export …
+//   localdrum chart evidence|show|versions|propose|new|import|export …
 //                                          read a chart, change it (a new version, not in use), write or import one
 //   localdrum space list|show|new|add|remove|plan …   spaces: things that belong together; optionally a plan
 //   localdrum takes [--song <song>] [--json]
@@ -132,7 +132,7 @@ default:
       localdrum path
       localdrum status [--brief]
       localdrum songs [--json]
-      localdrum chart show|versions|propose|new|import|export …   (localdrum chart: details)
+      localdrum chart evidence|show|versions|propose|new|import|export …   (localdrum chart: details)
       localdrum takes [--song <song>] [--json]
       localdrum space list|show|new|add|remove|plan …   (localdrum space: details)
     <take>: a take folder, its name (or a prefix), or "latest".

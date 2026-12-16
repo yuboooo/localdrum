@@ -21,9 +21,10 @@ The binary is `localdrum` (on PATH via `~/.local/bin`, or inside `~/Applications
 |---|---|
 | `localdrum status [--brief]` | library, what's on screen, the player's files |
 | `localdrum songs [--json]` | songs and charts: folder, title, tempo, bars, versions, recording or not, takes |
-| `localdrum chart show <song> [--bars 12-15] [--version N] [--mine] [--json]` | a chart, bar by bar as drummers count (`1 e & a`, `1 trip let`), drums as tab abbreviations; `--json` gives notes to edit |
+| `localdrum chart evidence <song> [--separate] --json` | local mix and drum attacks, model scores and beat grid for the transcription SOP |
+| `localdrum chart show <song> [--bars 12-15] [--version N] [--mine | --take <folder>] [--json]` | a chart, bar by bar as drummers count (`1 e & a`, `1 trip let`), drums as tab abbreviations; `--json` gives notes to edit |
 | `localdrum chart versions <song> [--mine]` | the versions, which is in use |
-| `localdrum chart propose <song> <notes.json> [--bars a-b] [--mine] -m "…"` | **the only way to change a chart**: a new version, not in use; the player compares it in the app (added notes green, removed red) and picks |
+| `localdrum chart propose <song> <notes.json> [--bars a-b or --pickup N] [--mine] -m "…"` | **the only way to change a chart**: a new version, not in use; the player compares it in the app (added notes green, removed red) and picks |
 | `localdrum chart new --title T --bpm N --bars N [--time 7/8] [--meters "9:4/4"] [--tempos "1:96, 17:120"] [--artist A] [--notes f.json]` | a chart without a recording (exercise, groove, arrangement, a chart from a PDF); the click is its music |
 | `localdrum chart time <song> "1:4/4, 9:7/8"` | time signatures from those bars on (any song) |
 | `localdrum chart tempo <song> "1:96, 17.3:120"` | tempo changes (bar or bar.beat : BPM; charts without a recording) |
@@ -37,6 +38,8 @@ The binary is `localdrum` (on PATH via `~/.local/bin`, or inside `~/Applications
 | `localdrum analyze <take> [--json]` | one take's timing in detail: per drum, per bar |
 | `localdrum export <take>` | a take for localcut (beats, drums, MIDI) — then follow the **localcut** skill to make the video |
 | `localdrum path` | where everything lives |
+
+For a single performance use `chart show <song> --take <take-folder>` (also for `chart export`). My chart (`--mine`) remains the edited composite. When status says take chart, pass that take folder.
 
 `<song>` is a folder name from `localdrum songs` (or a prefix), part of the title, or `current` (on screen).
 
@@ -91,10 +94,10 @@ In `~/.config/localdrum/` — Markdown the player can read and correct:
 
 ## How to do the usual things
 
-**Fix a chart from a recording.** Transcription from audio is a draft (cymbals and soft playing are its weak
-spots; hi-hats often come out as snare). Read the bars in question (`chart show --bars`), ask or reason from the
-player's description ("it's 16th hats with snare on 2 and 4", "this fill is on toms"), propose the corrected bars
-with a short message. Repeated grooves: fix one bar, then the others like it in the same proposal.
+**Transcribe or re-chart a recording.** Read and follow [the transcription SOP](transcription.md) every time.
+The automatic chart is a draft. Analyse the full recording and stem before deciding on the pulse, bar lines,
+sound sources, pattern variations, breaks and fills. For a local correction check those bars and nearby context.
+A short opening bar can be proposed for a uniform recording with `--pickup N` in quarters. Preview before use.
 
 **Arrange or write.** For a song (with or without drums in the original) or an exercise: decide the style with
 the player, write it bar by bar, propose (or `chart new`). Keep it playable (two hands, two feet) and at the

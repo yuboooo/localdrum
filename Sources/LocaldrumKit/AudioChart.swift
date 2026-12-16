@@ -115,31 +115,40 @@ public struct AudioChart: Codable, Sendable {
 /// Turns raw hits from audio into a clean chart: what a drummer would write down.
 ///
 /// 1. Snap to the song's grid (sixteenths or triplets) and keep one note per drum per slot.
-/// 2. One hi-hat state per slot; a tom under a snare is the snare; at most two hand notes and two foot notes at a
-///    time (people have two hands).
-/// 3. Use repetition: bars of a song come in families (verse groove, chorus groove…). Within a family of three or
-///    more similar bars, a note most of the family has is filled in where it was missed, and an unsure note few of
-///    the family have is dropped.
-/// 4. Drop very unsure notes that nothing else supports.
+/// 2. Keep playable combinations supported at that instant. Repetition belongs in musical review.
 public enum ChartCleanup {
     public struct Options: Sendable {
         public var minConfidence = 0.2
-        public var similarity = 0.6
-        public var fillShare = 0.7
-        public var dropShare = 0.2
-        public var dropBelowConfidence = 0.6
         public init() {}
     }
 
-    static let hands: Set<Lane> = [.hihat, .ride, .crash, .snare, .tom1, .tom2, .floorTom]
+
+    /// Give each onset one vote, even for a chord. Follow local subdivisions
+    /// through a fill without changing the feel of the surrounding groove.
+    static func audioPositions(_ positions: [Double]) -> [Double] {
+        let groups = Dictionary(grouping: Set(positions)) { floor($0 + 0.125) }
+        var triplets = Set<Double>()
+        for (beat, group) in groups {
+            let offsets = group.map { $0 - beat }.filter { $0 > 0.125 }
+            func cost(_ count: Double) -> Double {
+                offsets.reduce(0) { $0 + abs($1 - ($1 * count).rounded() / count) }
+            }
+            if cost(3) + 0.02 < cost(4) { triplets.insert(beat) }
+        }
+        return positions.map { p in
+            let count = triplets.contains(floor(p + 0.125)) ? 3.0 : 4.0
+            return (p * count).rounded() / count
+        }
+    }
 
     public static func clean(_ raw: [AudioNote], grid: Grid, beatsPerBar bpb: Int, covered: (Double) -> Bool = { _ in true },
                              options o: Options = Options()) -> [ChartNote] {
         // 1. snap, one per (slot, piece)
         struct N { var pos: Double; var piece: DrumPiece; var vel: Int; var conf: Double }
         var best: [String: N] = [:]
-        let snapped = Quantizer.quantize(raw.map { grid.position(at: $0.t) })
-        for (a, pos) in zip(raw, snapped) {
+        let eligible = raw.filter { $0.confidence >= o.minConfidence && $0.t.isFinite && covered($0.t) }
+        let snapped = audioPositions(eligible.map { grid.position(at: $0.t) })
+        for (a, pos) in zip(eligible, snapped) where pos >= 0 {
             let n = N(pos: pos, piece: a.piece, vel: a.velocity, conf: a.confidence)
             let key = ChartNote(pos: n.pos, piece: n.piece, velocity: 0).key
             if let old = best[key], old.conf >= n.conf { continue }
@@ -151,65 +160,46 @@ public enum ChartCleanup {
         var notes: [N] = []
         for (_, ns) in bySlot {
             var slot = ns
-            let hats = slot.filter { $0.piece.lane == .hihat && $0.piece != .hihatPedal }
-            if hats.count > 1, let keep = hats.max(by: { $0.conf < $1.conf }) {
-                slot.removeAll { $0.piece.lane == .hihat && $0.piece != .hihatPedal && $0.piece != keep.piece }
+            let hats = slot.filter { $0.piece.lane == .hihat }
+            if hats.count > 1, let keep = hats.max(by: { ($0.conf, $0.piece.rawValue) < ($1.conf, $1.piece.rawValue) }) {
+                slot.removeAll { $0.piece.lane == .hihat && $0.piece != keep.piece }
             }
-            // a tom on the same slot as the snare is almost always the snare's body; a hi-hat under a crash is its wash
-            if slot.contains(where: { $0.piece.lane == .snare }) { slot.removeAll { [.tom1, .tom2, .floorTom].contains($0.piece.lane) } }
-            if slot.contains(where: { $0.piece.lane == .crash }) { slot.removeAll { $0.piece.lane == .hihat && $0.piece != .hihatPedal } }
-            // at most two hands: keep the most likely by drum (snare, then cymbals, then toms), then by confidence
-            func rank(_ n: N) -> Int { switch n.piece.lane { case .snare: 0; case .hihat, .ride, .crash: 1; default: 2 } }
-            let h = slot.filter { hands.contains($0.piece.lane) }.sorted { (rank($0), -$0.conf) < (rank($1), -$1.conf) }
-            let f = slot.filter { !hands.contains($0.piece.lane) }.sorted { $0.conf > $1.conf }
+            // A snare and a tom can be played together. Never infer a missing hand from another bar.
+            func stronger(_ a: N, _ b: N) -> Bool {
+                (-a.conf, a.piece.rawValue) < (-b.conf, b.piece.rawValue)
+            }
+            let h = slot.filter { $0.piece != .kick && $0.piece != .hihatPedal }.sorted(by: stronger)
+            let f = slot.filter { $0.piece == .kick || $0.piece == .hihatPedal }.sorted(by: stronger)
             notes += Array(h.prefix(2)) + Array(f.prefix(2))
         }
-        // 3. bar families
-        func barOf(_ p: Double) -> Int { Int(floor((p + 1e-6) / Double(bpb))) }
-        func rel(_ n: N) -> String { "\(Int(((n.pos - Double(barOf(n.pos) * bpb)) * 12).rounded())):\(n.piece.lane.rawValue)" }
-        var bars: [Int: [N]] = [:]
-        for n in notes { bars[barOf(n.pos), default: []].append(n) }
-        let barIDs = bars.keys.sorted()
-        let sets = Dictionary(uniqueKeysWithValues: barIDs.map { ($0, Set(bars[$0]!.map(rel))) })
-        func jaccard(_ a: Set<String>, _ b: Set<String>) -> Double {
-            let u = a.union(b).count
-            return u == 0 ? 1 : Double(a.intersection(b).count) / Double(u)
-        }
-        var result: [N] = []
-        for b in barIDs {
-            let mine = sets[b]!
-            let family = barIDs.filter { jaccard(sets[$0]!, mine) >= o.similarity }
-            var keep = bars[b]!
-            if family.count >= 3 {
-                var share: [String: Double] = [:]
-                var example: [String: N] = [:]
-                for fb in family {
-                    for n in bars[fb]! {
-                        share[rel(n), default: 0] += 1 / Double(family.count)
-                        if example[rel(n)] == nil { example[rel(n)] = n }
-                    }
-                }
-                keep.removeAll { (share[rel($0)] ?? 0) <= o.dropShare && $0.conf < o.dropBelowConfidence }
-                for (k, s) in share where s >= o.fillShare && !mine.contains(k) {
-                    guard let ex = example[k] else { continue }
-                    let pos = ex.pos - Double(barOf(ex.pos) * bpb) + Double(b * bpb)
-                    guard covered(grid.time(atPosition: pos)) else { continue }
-                    keep.append(N(pos: pos, piece: ex.piece, vel: ex.vel, conf: 0.3))
-                }
-            } else {
-                // 4. no family to lean on: drop the very unsure
-                keep.removeAll { $0.conf < o.minConfidence }
-            }
-            result += keep
-        }
-        return result.map { ChartNote(pos: $0.pos, piece: $0.piece, velocity: $0.vel) }
+        return notes.map { ChartNote(pos: $0.pos, piece: $0.piece, velocity: $0.vel) }
             .sorted { ($0.pos, $0.piece.rawValue) < ($1.pos, $1.piece.rawValue) }
+    }
+
+    /// A remake keeps the recording clock. Propose a different first bar only
+    /// when repeated pairs of kicks and crash accents agree on its phase.
+    static func openingBar(_ notes: [ChartNote]) -> Int? {
+        var kicks = Set<Int>(), crashes = Set<Int>()
+        for n in notes where n.pos == n.pos.rounded() {
+            if n.piece == .kick { kicks.insert(Int(n.pos)) }
+            if n.piece.lane == .crash { crashes.insert(Int(n.pos)) }
+        }
+        let pairs = kicks.filter { kicks.contains($0+1) && !kicks.contains($0-1) }
+        let accents = crashes.intersection(kicks)
+        guard pairs.count >= 8, accents.count >= 4 else { return nil }
+        for phase in 1...3 {
+            if pairs.filter({ $0 % 4 == phase }).count * 3 >= pairs.count * 2,
+               accents.filter({ $0 % 4 == phase }).count * 2 > accents.count {
+                return phase
+            }
+        }
+        return nil
     }
 
     /// A beat grid from audio hits (same tracker as free play), beat 1 on the kicks and crashes, over the whole song.
     public static func beats(from notes: [AudioNote], duration: Double, beatsPerBar: Int) -> [Double]? {
         let hits = notes.filter { $0.confidence >= 0.3 }.map { Hit(t: $0.t, note: 0, velocity: $0.velocity, piece: $0.piece) }
-        return Song.beats(fromTakeHits: hits, duration: duration, beatsPerBar: beatsPerBar)
+        return Song.beats(fromTakeHits: hits, duration: duration, beatsPerBar: beatsPerBar, crashWeight: 3)
     }
 }
 
@@ -261,7 +251,7 @@ extension SongLibrary {
         let draft = ChartCleanup.clean(AudioNote.sortToms(audio.notes), grid: grid, beatsPerBar: song.beatsPerBar, covered: audio.isCovered)
         if song.currentVersion == nil {
             if audio.isComplete {
-                let chart = Chart(version: 1, parent: nil, message: "Made from the song's audio", notes: draft,
+                let chart = Chart(version: 1, parent: nil, message: "Made from the song's audio (automatic draft)", notes: draft,
                                   recording: folder.recordingInUse)
                 try FileManager.default.createDirectory(at: folder.chartsDir, withIntermediateDirectories: true)
                 try encoder.encode(chart).write(to: folder.chartFile(1), options: .atomic)
@@ -273,12 +263,13 @@ extension SongLibrary {
             }
         } else if let chart = folder.currentChart() {
             // bars the chart doesn't have yet, newly heard: propose them
-            let bpb = song.beatsPerBar
-            let a = Int(ceil(grid.position(at: from) / Double(bpb))), b = Int(floor(grid.position(at: to) / Double(bpb))) - 1
+            let map = song.bars
+            let lo = grid.position(at: from), hi = grid.position(at: to)
+            let a = max(0, map.bar(at: lo)), b = map.bar(at: hi)
             if b >= a {
                 var book = folder.proposals()
-                for bar in a...b where chart.notes(inBar: bar, beatsPerBar: bpb).isEmpty {
-                    let ns = draft.filter { Int(floor(($0.pos + 1e-6) / Double(bpb))) == bar }
+                for bar in a...b where map.start(bar) >= lo && map.end(bar) <= hi && chart.notes(inBar: bar, bars: map).isEmpty {
+                    let ns = draft.filter { map.bar(at: $0.pos) == bar }
                     guard !ns.isEmpty else { continue }
                     let p = BarProposal(bar: bar, notes: ns, takes: ["song audio"])
                     if !book.rejected.contains(p.id) && !book.pending.contains(where: { $0.id == p.id }) { book.pending.append(p) }
@@ -322,7 +313,11 @@ extension SongLibrary {
         let next = (folder.versions().last ?? 0) + 1
         let msg = abs(lag) >= 0.005 ? "Made again from the song's audio (lined up by \(Int((lag * 1000).rounded())) ms)"
                                     : "Made again from the song's audio"
-        let chart = Chart(version: next, parent: current.version, message: msg, notes: draft, recording: folder.recordingInUse)
+        var chart = Chart(version: next, parent: current.version, message: msg, notes: draft, recording: folder.recordingInUse)
+        chart.pickup = current.pickup
+        if current.pickup == nil, song.meters == nil, song.beatsPerBar == 4, song.beatsSource == "audio" {
+            chart.pickup = ChartCleanup.openingBar(draft)
+        }
         try encoder.encode(chart).write(to: folder.chartFile(next), options: .atomic)
         return (next, lag)
     }

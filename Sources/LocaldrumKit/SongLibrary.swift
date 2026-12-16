@@ -119,6 +119,7 @@ public enum SongLibrary {
     public static func addToMyChart(_ take: Take, name: String, in folder: SongFolder) throws {
         var song = try folder.song()
         guard song.grid != nil else { return }
+        _ = try? folder.takeChart(take, name: name)
         var book = folder.myProposals()
         guard !book.processedTakes.contains(name) else { return }
         let reference = TakeCorrection.reference(audio: folder.audioChart()?.notes, chart: folder.currentChart(), grid: song.grid)
@@ -193,8 +194,11 @@ public enum SongLibrary {
         let next = ((line == .song ? folder.versions() : folder.myVersions()).last ?? 0) + 1
         let barList = bars.keys.sorted().map { String($0 + 1) }.joined(separator: ", ")
         let msg = base == nil ? "First chart (bars \(barList))" : "Accepted bar\(bars.count == 1 ? "" : "s") \(barList)"
-        let chart = Chart(version: next, parent: base?.version, message: msg,
-                          notes: (base ?? Chart(version: 0, parent: nil, message: "", notes: [])).replacing(bars: bars, beatsPerBar: song.beatsPerBar))
+        var chart = Chart(version: next, parent: base?.version, message: msg,
+                          notes: (base?.notes ?? []).filter { bars[song.bars.bar(at: $0.pos)] == nil } + bars.values.flatMap { $0 })
+        chart.pickup = base?.pickup
+        chart.sections = base?.sections
+        chart.directions = base?.directions
         let dir = line == .song ? folder.chartsDir : folder.myChartsDir
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         try encoder.encode(chart).write(to: line == .song ? folder.chartFile(next) : folder.myChartFile(next), options: .atomic)
@@ -218,8 +222,35 @@ public enum SongLibrary {
     public static func revert(to v: Int, in folder: SongFolder, line: Line = .song) throws -> Chart? {
         guard let chart = line == .song ? folder.chart(v) : folder.myChart(v) else { return nil }
         var song = try folder.song()
-        if line == .song { song.currentVersion = v } else { song.myVersion = v }
+        if line == .song {
+            song = song.displaying(pickup: chart.pickup, replacing: folder.currentChart()?.pickup)
+            song.currentVersion = v
+        } else { song.myVersion = v }
         try folder.save(song)
         return chart
+    }
+}
+
+extension SongFolder {
+    /// A performance has its own score, independent of both editable version histories.
+    /// Positions stay on the song timeline, including silence before a partial take.
+    public func takeChart(_ take: Take, name: String) throws -> Chart? {
+        let song = try song()
+        guard take.song?.id == song.id, song.grid != nil, !name.isEmpty,
+              !name.contains("/"), name != ".", name != ".." else { return nil }
+        let dir = url.appending(path: "charts-takes")
+        let file = dir.appending(path: name + ".json")
+        if FileManager.default.fileExists(atPath: file.path) {
+            return try SongLibrary.decoder.decode(Chart.self, from: Data(contentsOf: file))
+        }
+        let guide = currentChart()
+        let reference = TakeCorrection.reference(audio: audioChart()?.notes, chart: guide, grid: song.grid)
+        guard let result = TakeCorrection.notes(take, song: song, chart: guide, reference: reference),
+              !result.notes.isEmpty else { return nil }
+        let score = Chart(version: 1, parent: nil, createdAt: take.createdAt,
+                          message: "From your take \(name)", notes: result.notes)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try SongLibrary.encoder.encode(score).write(to: file, options: .withoutOverwriting)
+        return score
     }
 }

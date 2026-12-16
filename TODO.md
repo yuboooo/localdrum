@@ -1,5 +1,9 @@
 # TODO
 
+## Transcription (0.9)
+- Compare reviewed drafts on more licensed, annotated recordings, including shuffled and changing meters.
+- Track changes in per-class precision and recall separately from beat and downbeat accuracy.
+
 ## Done (0.1)
 - Live lanes, early/late meter, In time / Tendency / Steadiness; Metronome and Free play (beat tracking)
 - Sample-accurate metronome on the MIDI clock; speed trainer; gap click
@@ -34,6 +38,9 @@
 - Complete drum notation (MusicXML): meters and changes, tempo changes, rehearsal marks, dynamics / words /
   hairpins, sticking, flams / drags / ruffs, rolls, articulations, hi-hat open / half / closed, chokes; cross-stick,
   China, cowbell; repeats and jumps played out on import; flams and rolls played back
+
+## Done (0.9.1)
+- Enter the start and end bar to loop; drag the waveform to seek.
 
 ## Next
 - [ ] Session: wait mode (the loop waits for the right note)

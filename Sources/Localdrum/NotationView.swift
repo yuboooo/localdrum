@@ -50,6 +50,7 @@ struct NotationView: NSViewRepresentable {
     var info: ScoreInfo?
     var sections: [Int] = []
     var selected: Int?
+    var showTroubleHighlights = true
     /// the song's beat grid (song seconds), so the page can place the cursor itself
     var beats: [Double] = []
     /// where playback is: read a few times a second; the page animates in between at the display's frame rate
@@ -172,6 +173,7 @@ struct NotationView: NSViewRepresentable {
         weak var web: WKWebView?
         var ready = false
         var lastJSON = ""
+        var lastTroubleVisibility: Bool?
         var lastClock: Clock?
         var lastSent = 0.0
         var timer: Timer?
@@ -206,7 +208,7 @@ struct NotationView: NSViewRepresentable {
 
         func userContentController(_ c: WKUserContentController, didReceive m: WKScriptMessage) {
             MainActor.assumeIsolated {
-                if m.name == "ready" { ready = true; lastJSON = ""; push() }
+                if m.name == "ready" { ready = true; lastJSON = ""; lastTroubleVisibility = nil; push() }
                 if m.name == "bar", let b = m.body as? Int { parent.onSelect(b) }
                 if m.name == "space" { parent.onSpace() }
             }
@@ -214,6 +216,11 @@ struct NotationView: NSViewRepresentable {
 
         @MainActor func push() {
             guard ready, let web else { return }
+            // Keep bar states intact so toggling the tint never reflows repeats or rests.
+            if lastTroubleVisibility != parent.showTroubleHighlights {
+                lastTroubleVisibility = parent.showTroubleHighlights
+                web.evaluateJavaScript("document.documentElement.classList.toggle('hide-trouble', \(!parent.showTroubleHighlights))")
+            }
             let p = Payload(bars: parent.bars, beatsPerBar: parent.beatsPerBar, selected: parent.selected, width: web.bounds.width,
                             beats: parent.beats, info: parent.info, sections: parent.sections, print: nil)
             // sorted keys: the same chart must give the same text, or the page would redraw on every view update

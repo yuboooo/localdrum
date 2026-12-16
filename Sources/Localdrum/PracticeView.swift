@@ -679,9 +679,14 @@ struct ChartReadyToast: View {
         HStack(spacing: 14) {
             Image(systemName: "checkmark.circle.fill").font(.title2).foregroundStyle(.green)
             VStack(alignment: .leading, spacing: 1) {
-                Text("Chart ready: \(song?.title ?? "")").font(.headline)
-                Text("\(song?.barCount ?? 0) bars, made from the song. Play along — what you do differently shows up for review.")
+                Text("Automatic draft ready: \(song?.title ?? "")").font(.headline)
+                Text("\(song?.barCount ?? 0) bars. Review the transcription with your agent or open the draft.")
                     .font(.callout).foregroundStyle(.secondary)
+            }
+            Button("Review with Agent") {
+                model.selection = .song(folder.url)
+                model.chartMaker.finished = nil
+                model.transcribeWithAgent(folder)
             }
             Button("Open") {
                 model.selection = .song(folder.url)

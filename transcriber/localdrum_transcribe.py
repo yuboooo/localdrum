@@ -4,12 +4,10 @@
     python localdrum_transcribe.py <audio> <out.json> [--offset S] [--keep A B] [--device mps|cpu] [--no-separate]
     python localdrum_transcribe.py --serve [--device mps|cpu]
 
-1. Drum separation with Demucs (htdemucs, MIT): only the drums are analysed, so bass, guitars and voice don't turn
-   into fake hits. The model is loaded once (in --serve mode it stays loaded between pieces of a song).
-2. Hits per drum: with ADTOF installed (the default; best open model on real music, non-commercial licence,
-   installed separately) on the full mix, split further on the stem (hi-hat open/closed, crash/ride, tom pitch).
-   Without it: semi-adaptive NMF on the stem (--method nmf). The app cleans the result up further (grid, repeated
-   bars, limb limits, toms sorted by pitch over the whole song) — Sources/LocaldrumKit/AudioChart.swift.
+1. Drum separation with Demucs (htdemucs, MIT): preserve the original mix for independent inference. The model is loaded once (in --serve mode it stays loaded between pieces of a song).
+2. Hits per drum: with ADTOF installed (the default; non-commercial licence,
+   installed separately) on both mix and stem, split further on the stem (hi-hat open/closed, crash/ride, tom pitch).
+   Without it: semi-adaptive NMF on the stem (--method nmf). The app cleans the result up further (grid, limb limits, toms sorted by pitch over the whole song) — Sources/LocaldrumKit/AudioChart.swift.
 
 The app sends pieces of a song as it plays (≈30 s each). `--offset` is the song time of the piece's first sample;
 `--keep A B` keeps only hits between song times A and B (pieces overlap a little so no hit is lost at the seams).
@@ -68,18 +66,18 @@ class Separator:
         mean, std = ref.mean(), ref.std() + 1e-8
         with t.no_grad():
             try:
-                src = apply_model(self.model, ((wav - mean) / std)[None], device=self.device, split=True, overlap=0.25,
+                src = apply_model(self.model, ((wav - mean) / std)[None], device=self.device, split=True, shifts=0, overlap=0.25,
                                   progress=False)[0]
             except Exception:
                 if self.device == "cpu":
                     raise
                 self.device = "cpu"
                 self.model.to("cpu")
-                src = apply_model(self.model, ((wav - mean) / std)[None], device="cpu", split=True, overlap=0.25,
+                src = apply_model(self.model, ((wav - mean) / std)[None], device="cpu", split=True, shifts=0, overlap=0.25,
                                   progress=False)[0]
         src = (src * std + mean).cpu().numpy()
         d = src[self.model.sources.index("drums")]
-        rest = src.sum(0) - d
+        rest = y - d
         return d, rest
 
 
@@ -302,9 +300,8 @@ def adtof_available() -> bool:
 
 
 class ADTOF:
-    """ADTOF (Zehren et al. 2023; PyTorch port by X. Riley) on the full mix: kick, snare, toms, hi-hat, cymbals.
-    The finer split — hi-hat open/closed, crash/ride, tom pitch — is measured on the Demucs drum stem, following
-    the post-processing of arXiv 2509.24853 (sustain tests), re-implemented here.
+    """ADTOF (Zehren et al. 2023; PyTorch port by X. Riley) on mix and stem: kick, snare, toms, hi-hat, cymbals.
+    Use the drum stem for sustain, attack and resonance measurements.
     Licence: ADTOF's model is CC BY-NC-SA 4.0 (non-commercial). It is installed separately from its own repository;
     localdrum doesn't ship it."""
 
@@ -317,62 +314,26 @@ class ADTOF:
         with contextlib.redirect_stdout(io.StringIO()):
             self.model = load_pytorch_weights(m, get_default_weights_path())
 
-    def hits(self, mix_path: Path, drums: np.ndarray) -> list[dict]:
+    def predict(self, path):
         import contextlib, io
-        import librosa
-        from adtof_pytorch import load_audio_for_model, PeakPicker, FRAME_RNN_THRESHOLDS, LABELS_5
+        from adtof_pytorch import load_audio_for_model
         with contextlib.redirect_stdout(io.StringIO()):
-            x = load_audio_for_model(str(mix_path))
+            x = load_audio_for_model(str(path))
         with self.torch.no_grad():
-            act = self.model(x).cpu().numpy()[0]                      # [T, 5] at 100 fps
-        peaks = PeakPicker(FRAME_RNN_THRESHOLDS, fps=100).pick(act[None], LABELS_5)[0]
+            return self.model(x).cpu().numpy()[0]
+
+    def hits(self, mix_path: Path, drums: np.ndarray, stem_path=None, evidence=None) -> list[dict]:
+        from adtof_pytorch import LABELS_5
+        from evidence import LABELS
+        from decoder import decode
+        mix = self.predict(mix_path)
+        stem = self.predict(stem_path) if stem_path else None
         col = {p: i for i, p in enumerate(LABELS_5)}
-
-        # stem features at 100 fps
-        hop = 441
-        S = np.abs(librosa.stft(drums, n_fft=2048, hop_length=hop)) ** 2
-        freqs = librosa.fft_frequencies(sr=SR, n_fft=2048)
-        hat = np.sqrt(band(S, freqs, 7000, 16000))
-        cym = np.sqrt(band(S, freqs, 3000, 16000))
-        rms = librosa.amplitude_to_db(librosa.feature.rms(y=drums, frame_length=1024, hop_length=hop)[0])
-        lo, hi = np.percentile(rms, 5), rms.max()
-        low = (freqs >= 60) & (freqs < 500)
-
-        def vel(f):
-            v = rms[f:f + 5].max() if f < len(rms) else lo
-            return int(np.clip(127 * (v - lo) / (hi - lo + 1e-9), 1, 127))
-
-        def sustained(env, f, nxt, cap, share):
-            """still loud until the next hit (at most `cap` s later)? — open hi-hat / crash"""
-            end = min(len(env) - 1, f + int(cap * 100), (nxt - 1) if nxt else 10 ** 9)
-            if end <= f + 2:
-                return False
-            seg = env[f:end + 1]
-            return float(seg[3:].min()) > share * float(seg[:4].max() + 1e-12)
-
-        out: list[dict] = []
-        for pitch, times in peaks.items():
-            frames = [int(round(t * 100)) for t in times]
-            for k, (t, f) in enumerate(zip(times, frames)):
-                nxt = frames[k + 1] if k + 1 < len(frames) else None
-                conf = float(act[min(len(act) - 1, f), col[pitch]])
-                n = {"t": float(t), "velocity": vel(f), "confidence": round(conf, 3)}
-                if pitch == 35:
-                    n["piece"] = "kick"
-                elif pitch == 38:
-                    n["piece"] = "snare"
-                elif pitch == 42:
-                    n["piece"] = "hihatOpen" if sustained(hat, f, nxt, 0.15, 0.75) else "hihatClosed"
-                elif pitch == 49:
-                    dense = sum(1 for g in frames if 0 < abs(g - f) <= 100) >= 3       # a ride is played in runs
-                    n["piece"] = "ride" if dense and not sustained(cym, f, nxt, 0.5, 0.5) else "crash"
-                else:                                                               # toms: pitch for the app to sort
-                    spec = S[low, f:f + 6].sum(axis=1)
-                    n["piece"] = "tom2"
-                    n["pitch_hz"] = round(float((freqs[low] * spec).sum() / (spec.sum() + 1e-12)), 1)
-                out.append(n)
-        out.sort(key=lambda n: n["t"])
-        return out
+        if evidence is not None:
+            for key, values in (("mixModel", mix), ("stemModel", stem)):
+                if values is not None:
+                    evidence[key] = values[:, [col[p] for p in LABELS]]
+        return decode(mix, stem, LABELS_5, drums)
 
 # ---------------------------------------------------------------- jobs
 
@@ -389,7 +350,13 @@ def load(path: Path) -> np.ndarray:
 def run(job: dict, sep: Separator | None, adtof: "ADTOF | None" = None) -> None:
     progress(0.05, "Reading")
     y = load(Path(job["audio"]))
-    if sep is not None:
+    stem_path = job.get("stem")
+    if stem_path:
+        d2 = load(Path(stem_path))
+        if abs(d2.shape[1] - y.shape[1]) > 441:
+            raise ValueError("Check stem alignment before analysis")
+        drums = d2.mean(0)
+    elif sep is not None:
         progress(0.15, "Separating the drums")
         d2, rest = sep.split(y)
         drums = d2.mean(0)
@@ -410,7 +377,14 @@ def run(job: dict, sep: Separator | None, adtof: "ADTOF | None" = None) -> None:
     keep = job.get("keep") or [off, off + drums.shape[-1] / SR]
     method = job.get("method") or ("adtof" if adtof else "nmf")
     if method == "adtof" and adtof:
-        found = adtof.hits(Path(job["audio"]), drums)
+        import tempfile
+        import soundfile as sf
+        with tempfile.TemporaryDirectory() as tmp:
+            if sep is not None and not stem_path:
+                stem_path = (Path(job["stems"]) if job.get("stems") else Path(tmp)) / "drums.wav"
+                if not job.get("stems"):
+                    sf.write(str(stem_path), d2.T, SR, subtype="FLOAT")
+            found = adtof.hits(Path(job["audio"]), d2 if stem_path else y, stem_path, job.get("scores"))
     elif method == "flux":
         found = hits(drums)
     else:
@@ -419,7 +393,7 @@ def run(job: dict, sep: Separator | None, adtof: "ADTOF | None" = None) -> None:
     notes = [n for n in notes if keep[0] <= n["t"] < keep[1]]
     Path(job["out"]).write_text(json.dumps({
         "schema": "localdrum.transcription/1", "from": round(keep[0], 3), "to": round(keep[1], 3),
-        "notes": notes, "method": ("htdemucs + " if sep else "") + {"adtof": "ADTOF", "flux": "band flux"}.get(method if (method != "adtof" or adtof) else "nmf", "semi-adaptive NMF")}, indent=1))
+        "notes": notes, "method": ("htdemucs + " if sep else "") + {"adtof": "joint stereo + ADTOF" if stem_path else "ADTOF mix", "flux": "band flux"}.get(method if (method != "adtof" or adtof) else "nmf", "semi-adaptive NMF")}, indent=1))
     progress(1.0, "Done")
 
 
@@ -433,6 +407,7 @@ def main() -> None:
     ap.add_argument("--no-separate", action="store_true")
     ap.add_argument("--serve", action="store_true")
     ap.add_argument("--method", default="auto", choices=["auto", "adtof", "nmf", "flux"])
+    ap.add_argument("--review", type=Path, help="JSON containing beat times and optional stem WAV path")
     a = ap.parse_args()
 
     want_adtof = a.method in ("auto", "adtof") and adtof_available()
@@ -454,9 +429,24 @@ def main() -> None:
 
     if not a.audio or not a.out:
         ap.error("audio and out are required (or --serve)")
-    sep = None if a.no_separate else Separator(a.device)
+    request = json.loads(a.review.read_text()) if a.review else {}
+    if a.review and a.no_separate and not request.get("stem"):
+        ap.error("review requires a stem or separation")
+    sep = None if a.no_separate or request.get("stem") else Separator(a.device)
     adtof = ADTOF() if want_adtof else None
     method = None if a.method == "auto" else a.method
+    if a.review:
+        import tempfile
+        from evidence import review
+        scores = {}
+        with tempfile.TemporaryDirectory() as tmp:
+            run(dict(audio=a.audio, out=a.out, stem=request.get("stem"), stems=tmp, scores=scores, method=method), sep, adtof)
+            result = json.loads(a.out.read_text())
+            stem = request.get("stem") or Path(tmp) / "drums.wav"
+            report = review(load(a.audio), load(Path(stem)), request["beats"], scores, result["notes"])
+            report.update(method=result["method"], bars=request["bars"])
+            a.out.write_text(json.dumps(report))
+        return
     run({"audio": str(a.audio), "out": str(a.out), "offset": a.offset, "keep": a.keep, "method": method}, sep, adtof)
 
 

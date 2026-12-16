@@ -200,3 +200,10 @@ Markdown kept by the agent; created from a template when missing, never overwrit
   - **Credits:** title, artist (composer) and transcriber (arranger).
 
 `settings.json` › `yourName` is the name printed as "Transcribed by …" (optional).
+
+
+## Transcription review
+
+A song chart version may include an integer `pickup` in quarter notes for a short initial bar on an otherwise uniform grid. Absent means no version-specific pickup. On preview or use, the corresponding meter pair groups the same positions and audio times. User-authored meter maps take precedence. An older client ignores this field and displays the song's current meter map.
+
+`localdrum chart evidence` produces a transient JSON report described in [the review procedure](../skill/transcription.md). It never changes a recording or chart. The automatic draft still uses the existing transcription and audio chart schemas.

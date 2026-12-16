@@ -10,7 +10,7 @@ extension SongLibrary {
     /// whole chart is replaced. Returns the new version number.
     @discardableResult
     public static func propose(_ notes: [ChartNote], bars: ClosedRange<Int>? = nil, message: String, in folder: SongFolder,
-                               line: Line = .song, directions: [ChartDirection]? = nil, sections: [ChartSection]? = nil) throws -> Int {
+                               line: Line = .song, directions: [ChartDirection]? = nil, sections: [ChartSection]? = nil, pickup: Int? = nil) throws -> Int {
         let song = try folder.song()
         let map = song.bars
         let current = line == .song ? folder.currentChart() : folder.currentMyChart()
@@ -35,7 +35,8 @@ extension SongLibrary {
         }
         let dirs = keep(current?.directions, directions) { barOf($0.pos) }
         let secs = keep(current?.sections, sections) { $0.bar }
-        let chart = Chart(version: next, parent: current?.version, message: message, notes: out, directions: dirs, sections: secs)
+        var chart = Chart(version: next, parent: current?.version, message: message, notes: out, directions: dirs, sections: secs)
+        chart.pickup = pickup ?? current?.pickup
         let dir = line == .song ? folder.chartsDir : folder.myChartsDir
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         try encoder.encode(chart).write(to: line == .song ? folder.chartFile(next) : folder.myChartFile(next), options: .atomic)
@@ -109,7 +110,12 @@ extension SongLibrary {
         var song = try folder.song()
         let bars = song.barCount
         let first = meters.first { $0.bar == 0 }
-        if let first { song.beatsPerBar = max(1, Int(first.quarters.rounded())) }
+        // The short opening measure of a recording does not define its main meter.
+        if folder.hasAudio, meters.count == 2, let pickup = folder.currentChart()?.pickup,
+           first == MeterChange(bar: 0, beats: pickup, beatType: 4),
+           let main = meters.first(where: { $0.bar == 1 && $0.beatType == 4 && $0.beats > pickup }) {
+            song.beatsPerBar = main.beats
+        } else if let first { song.beatsPerBar = max(1, Int(first.quarters.rounded())) }
         song.meters = meters.count == 1 && meters[0].bar == 0 && meters[0].beatType == 4 ? nil : meters
         if !folder.hasAudio { retime(&song, bars: bars, tempos: song.tempos ?? [TempoChange(pos: 0, bpm: song.bpm ?? 120)]) }
         try folder.save(song)

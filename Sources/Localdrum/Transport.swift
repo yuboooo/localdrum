@@ -3,19 +3,19 @@ import LocaldrumKit
 import SwiftUI
 
 /// The song transport, like an editor's: play / pause (Space), back to start, ← → by bar, where you are
-/// (bar · time), a waveform timeline you click to jump or drag across to loop, speed, song / drums balance, sound.
+/// (bar · time), a waveform scrubber, a loop by bar number, speed, song / drums balance, and sound.
 struct Transport: View {
     @Environment(AppModel.self) private var model
     let song: Song
     let chart: Chart
     let folder: SongFolder
     var line: SongLibrary.Line = .song
+    var isTakeChart = false
     @State private var peaks: [Float] = []
     @State private var showMix = false
 
     var body: some View {
         let p = model.chartPlayer!
-        @Bindable var player = p
         VStack(spacing: 8) {
             // the full row, or a compact one (icons) in a narrow window
             ViewThatFits(in: .horizontal) {
@@ -24,16 +24,17 @@ struct Transport: View {
             }
             Scrubber(song: song, chart: chart, peaks: peaks)
                 .frame(height: 64)
-            TrackStrip(song: song, folder: folder, line: line)
+            TrackStrip(song: song, folder: folder, line: line, isTakeChart: isTakeChart)
         }
         .padding(12)
         .background(.background.secondary, in: RoundedRectangle(cornerRadius: 14))
         .onAppear {
-            p.load(song: song, chart: chart, folder: folder, kit: model.settings.kit, line: line)
+            p.load(song: song, chart: chart, folder: folder, kit: model.settings.kit, line: line, isTakeChart: isTakeChart)
             model.chartMaker.separateTracks(folder)            // songs charted before tracks were kept
         }
-        .onChange(of: chart.notes) { p.load(song: song, chart: chart, folder: folder, kit: model.settings.kit, line: line) }
-        .onChange(of: line) { p.load(song: song, chart: chart, folder: folder, kit: model.settings.kit, line: line) }
+        .onChange(of: chart.notes) { p.load(song: song, chart: chart, folder: folder, kit: model.settings.kit, line: line, isTakeChart: isTakeChart) }
+        .onChange(of: isTakeChart) { p.load(song: song, chart: chart, folder: folder, kit: model.settings.kit, line: line, isTakeChart: isTakeChart) }
+        .onChange(of: line) { p.load(song: song, chart: chart, folder: folder, kit: model.settings.kit, line: line, isTakeChart: isTakeChart) }
         .task(id: song.id) { peaks = await Self.waveform(folder.recordingFile, bins: 1600) }
         .onKeyPress(.leftArrow) { step(-1); return .handled }
         .onKeyPress(.rightArrow) { step(1); return .handled }
@@ -77,20 +78,7 @@ struct Transport: View {
                     }
                 }
                 Spacer()
-                if let l = p.loop, let g = song.grid {
-                    let a = song.bars.bar(at: g.position(at: l.lowerBound)) + 1
-                    let b = song.bars.bar(at: g.position(at: l.upperBound) - 0.01) + 1
-                    HStack(spacing: 4) {
-                        Image(systemName: "repeat")
-                        if !compact { Text(a >= b ? "Loop bar \(a)" : "Loop bars \(a)–\(b)") }
-                        Button { p.loop = nil } label: { Image(systemName: "xmark.circle.fill") }
-                            .buttonStyle(.borderless)
-                            .help("Stop looping")
-                    }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 4)
-                    .background(Color.accentColor.opacity(0.15), in: Capsule())
-                }
+                LoopControl(song: song, player: p)
                 Menu {
                     Picker("Speed", selection: $player.speed) {
                         ForEach([0.5, 0.6, 0.7, 0.8, 0.85, 0.9, 1.0], id: \.self) { Text("\(Int($0 * 100))%").tag($0) }
@@ -169,20 +157,102 @@ struct PositionLabel: View {
     }
 }
 
-/// Waveform of the recording with bar lines, the chart's density, the loop and the playhead.
-/// Click: jump there. Drag: loop that stretch (snapped to bars).
+private struct LoopControl: View {
+    let song: Song
+    let player: ChartPlayer
+    @State private var editing = false
+    @State private var firstBar = ""
+    @State private var lastBar = ""
+
+    var body: some View {
+        let limit = song.barCount
+        let activeBars = player.loop.flatMap { range in
+            song.grid.map { grid in
+                let map = song.bars
+                let first = map.bar(at: grid.position(at: range.lowerBound) + 0.0001) + 1
+                let last = map.bar(at: grid.position(at: range.upperBound) - 0.0001) + 1
+                return max(1, first)...max(1, first, last)
+            }
+        }
+        Button {
+            let current = song.grid.map { song.bars.bar(at: $0.position(at: player.position) + 0.0001) + 1 } ?? 1
+            let bar = min(max(1, current), limit)
+            firstBar = String(activeBars?.lowerBound ?? bar)
+            lastBar = String(activeBars?.upperBound ?? bar)
+            editing = true
+        } label: {
+            Label(activeBars.map { "\($0.lowerBound)–\($0.upperBound)" } ?? "Loop", systemImage: "repeat")
+                .foregroundStyle(activeBars == nil ? Color.primary : Color.accentColor)
+        }
+        .fixedSize()
+        .help("Choose bars to loop")
+        .accessibilityLabel(activeBars.map { "Loop bars \($0.lowerBound) through \($0.upperBound)" } ?? "Loop")
+        .disabled(limit == 0 || player.isRecording || player.followsMusicApp)
+        .popover(isPresented: $editing) {
+            let range = loopRange(limit: limit)
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 12) {
+                    barField("Start bar", value: $firstBar)
+                    barField("End bar", value: $lastBar)
+                }
+                Text("Bars 1–\(limit)")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                HStack {
+                    if activeBars != nil {
+                        Button("Turn Off") {
+                            player.clearLoop()
+                            editing = false
+                        }
+                    }
+                    Spacer()
+                    Button("Set Loop") {
+                        guard let range else { return }
+                        player.setLoop(range)
+                        editing = false
+                    }
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(range == nil)
+                }
+            }
+            .padding(14)
+            .frame(width: 230)
+        }
+    }
+
+    private func barField(_ title: String, value: Binding<String>) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title).font(.callout)
+            TextField(title, text: value).labelsHidden().monospacedDigit()
+        }
+    }
+
+    private func loopRange(limit: Int) -> ClosedRange<Double>? {
+        guard let first = Int(firstBar), let last = Int(lastBar),
+              first >= 1, last >= first, last <= limit, let grid = song.grid else { return nil }
+        let map = song.bars
+        let start = max(0, grid.time(atPosition: map.start(first - 1)))
+        let end = min(song.duration, grid.time(atPosition: map.end(last - 1)))
+        return start < end ? start...end : nil
+    }
+}
+
+/// Waveform with bar lines, chart density, the active loop, and a scrubbable playhead.
 struct Scrubber: View {
     @Environment(AppModel.self) private var model
     let song: Song
     let chart: Chart
     let peaks: [Float]
-    @State private var dragFrom: Double?
-    @State private var dragTo: Double?
+    @GestureState private var scrubTime: Double?
 
     var body: some View {
         let p = model.chartPlayer!
         GeometryReader { geo in
-            let w = geo.size.width, h = geo.size.height, d = max(1, song.duration)
+            let w = geo.size.width, h = geo.size.height, d = max(0.001, song.duration)
+            let time: (CGFloat) -> Double = { x in
+                guard w > 0 else { return 0 }
+                return min(1, max(0, Double(x / w))) * song.duration
+            }
             ZStack {
                 // what doesn't move (bars, waveform, chart strip, loop) is drawn once, not every frame
                 Canvas { ctx, size in
@@ -225,10 +295,7 @@ struct Scrubber: View {
                             ctx.fill(Path(CGRect(x: xx, y: h - 6, width: 1, height: n.piece == .kick ? 6 : 4)), with: .color(.accentColor.opacity(0.6)))
                         }
                     }
-                    // loop (or the one being dragged)
-                    if let a = dragFrom, let b = dragTo {
-                        ctx.fill(Path(CGRect(x: x(min(a, b)), y: 0, width: abs(x(b) - x(a)), height: h)), with: .color(.accentColor.opacity(0.18)))
-                    } else if let l = p.loop {
+                    if let l = p.loop {
                         ctx.fill(Path(CGRect(x: x(l.lowerBound), y: 0, width: x(l.upperBound) - x(l.lowerBound), height: h)),
                                  with: .color(.accentColor.opacity(0.18)))
                     }
@@ -239,7 +306,7 @@ struct Scrubber: View {
                     let now = tl.date                   // an input that changes every frame, so the canvas redraws
                     Canvas { ctx, size in
                     _ = now
-                    let px = CGFloat(p.position / d) * w
+                    let px = CGFloat((scrubTime ?? p.position) / d) * w
                     var ph = Path(); ph.move(to: CGPoint(x: px, y: 0)); ph.addLine(to: CGPoint(x: px, y: h))
                     ctx.stroke(ph, with: .color(.accentColor), lineWidth: 2)
                     ctx.fill(Path(ellipseIn: CGRect(x: px - 5, y: -2, width: 10, height: 10)), with: .color(.accentColor))
@@ -249,36 +316,15 @@ struct Scrubber: View {
             .contentShape(Rectangle())
             .gesture(
                 DragGesture(minimumDistance: 0)
-                    .onChanged { v in
-                        let t = Double(v.location.x / w) * d
-                        if dragFrom == nil { dragFrom = Double(v.startLocation.x / w) * d }
-                        if abs(v.translation.width) > 6 { dragTo = t }
+                    .updating($scrubTime) { value, preview, _ in
+                        preview = time(value.location.x)
                     }
-                    .onEnded { v in
-                        let start = Double(v.startLocation.x / w) * d
-                        if let a = dragFrom, let b = dragTo, abs(v.translation.width) > 6 {
-                            p.loop = snapped(min(a, b)...max(a, b))
-                            p.seek(to: p.loop?.lowerBound ?? start)
-                        } else {
-                            p.seek(to: start)
-                        }
-                        dragFrom = nil
-                        dragTo = nil
+                    .onEnded { value in
+                        p.seek(to: time(value.location.x))
                     }
             )
         }
-        .help("Click to jump there · drag across to loop that stretch")
-    }
-
-    /// Loop ends on bar lines.
-    private func snapped(_ r: ClosedRange<Double>) -> ClosedRange<Double> {
-        guard let g = song.grid else { return r }
-        let map = song.bars
-        let p0 = g.position(at: r.lowerBound), p1 = g.position(at: r.upperBound)
-        var a = map.bar(at: p0); if p0 - map.start(a) > 0.75 * map.length(a) { a += 1 }
-        var b = map.bar(at: p1); if p1 - map.start(b) > 0.5 * map.length(b) { b += 1 }
-        b = max(a + 1, b)
-        return max(0, g.time(atPosition: map.start(a)))...min(song.duration, g.time(atPosition: map.start(b)))
+        .help("Click or drag to move the playhead")
     }
 }
 
@@ -288,6 +334,7 @@ struct TrackStrip: View {
     let song: Song
     let folder: SongFolder
     let line: SongLibrary.Line
+    let isTakeChart: Bool
 
     var body: some View {
         @Bindable var p = model.chartPlayer!
@@ -312,7 +359,7 @@ struct TrackStrip: View {
                 if !folder.hasAudio { chip("Click", "metronome", "The click on every beat (this chart has no recording)", $p.musicOn) }
                 else { chip(split ? (short ? "Music" : "Music without drums") : "The song", "music.note", "From the recording", $p.musicOn) }
                 if split { chip(short ? "Drums" : "The song's drums", "waveform", "Separated from the recording", $p.songDrumsOn) }
-                chip(line == .mine ? "My chart" : (short ? "Chart" : "Song's chart"), "music.note.list", "The notation, played by the kit", $p.chartOn)
+                chip(isTakeChart ? "Take chart" : line == .mine ? "My chart" : (short ? "Chart" : "Song's chart"), "music.note.list", "The notation, played by the kit", $p.chartOn)
                 HStack(spacing: 0) {
                     chip(short ? "My take" : (p.mine.map { "My take · \($0.name)" } ?? "My take"), "person.wave.2",
                          "What you played, in step with the song, played by the kit", Binding(get: { p.takeOn }, set: { on in
@@ -321,7 +368,7 @@ struct TrackStrip: View {
                         .disabled(takes.isEmpty)
                     Menu {
                         ForEach(takes, id: \.0) { f, t in
-                            Button(Format.date(t.createdAt)) { p.useTake(f, take: t, tightened: false) }
+                            Button(Format.takeLabel(t)) { p.useTake(f, take: t, tightened: false) }
                         }
                     } label: { EmptyView() }
                         .menuStyle(.borderlessButton)

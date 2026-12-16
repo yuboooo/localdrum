@@ -38,9 +38,9 @@ played.
     continued the next time the song plays). It counts as recorded only when every moment of the song is there,
     start to end, without a gap; a song played to its very end also counts, since the music app's length can run
     a little past its audio. Each moment is placed by the song's own position, so the next song is never
-    recorded into it. The chart is then made from the complete recording in one go (about a minute): the drums are separated from the music (Demucs), every hit is
-    found and named (ADTOF), then written down the way a drummer would — snapped to the song's beat, one hi-hat at a
-    time, two hands and two feet, bars of the same groove made consistent. A notification says when it's ready.
+    recorded into it. The chart is then made from the complete recording in one go (about a minute): the drums are separated from the music (Demucs), then the mix and drum stem are analysed separately.
+    The automatic draft keeps local variations. Choose **Review with Agent** when it finishes or **More → Transcribe with Agent**
+    on a song. The agent checks the pulse, drum sounds and sections and proposes a version to compare.
     The recording is kept in the song's folder (`recording.m4a`, lossless) for re-charting and practice — it stays
     on this Mac (Settings › Charts; check your music service's terms). No way to play the song? *Other Ways ›
     Use an Audio File* or *Use My Playing*.
@@ -77,7 +77,7 @@ played.
     each drum's sound, accents, ghost notes, sections and tempo).
   - **The song player** — the song's recording and its chart together, like an editor's transport: play / pause
     (Space), back to the start, ← → by bar, where you are (bar · time); a waveform timeline with bar numbers — click
-    to jump, drag across to loop that stretch (snapped to bars, seamless); click a bar in the notation to jump there;
+    or drag to seek. Choose the first and last bar with Loop for seamless repeats; click a bar in the notation to jump there;
     speed 50–100% (pitch kept). What you hear is four tracks under the timeline, each switched on or off:
     *Music without drums*, *the song's drums* (both separated from the recording), *the chart* (the one shown,
     played by the kit) and *my take* (what you played, in step with the song, played by the kit); a line says what
@@ -196,10 +196,11 @@ localdrum export <take> [--to <dir>]    localcut hand-off files (default: <take>
 localdrum path                          where takes, songs, settings and your profile live
 localdrum status [--brief]              library, what's on screen in the app, your profile and journal (agents start here)
 localdrum songs [--json]                songs and charts
+localdrum chart evidence <song> [--separate] --json
 localdrum chart show <song> [--bars 12-15] [--version N] [--mine] [--json]
                                         a chart bar by bar, as drummers count (1 e & a); --json: notes to edit
 localdrum chart versions <song> [--mine]
-localdrum chart propose <song> <notes.json> [--bars a-b] [--mine] -m "what changed"
+localdrum chart propose <song> <notes.json> [--bars a-b | --pickup N] [--mine] -m "what changed"
                                         a new version (not in use) to compare and pick in the app
 localdrum chart new --title T --bpm N --bars N [--time 7/8] [--meters "9:4/4"] [--tempos "1:96, 17:120"]
                     [--artist A] [--notes notes.json]
@@ -251,15 +252,13 @@ localdrum space list | show <space> [--json] | new --title T [--about A] | add|r
   inside audio already recorded is lined up with it to the sample by cross-correlation (`SeamAligner`), so seams
   don't click or stutter. The complete recording goes to `transcriber/localdrum_transcribe.py`
   (a resident process):
-  - **ADTOF** finds the hits (Zehren et al. 2023, PyTorch port by X. Riley) — the best open drum transcription
-    model on real music (published onset F1 ≈ 0.88 on MDB-Drums, 0.84 on ENST). It detects kick, snare, toms,
-    hi-hat and cymbals; Demucs (htdemucs) separates the drums so the finer split can be measured on them: hi-hat
-    open/closed and crash/ride by how long they ring (after arXiv 2509.24853), toms by pitch over the whole song.
+  - **ADTOF** (Zehren et al. 2023, PyTorch port by X. Riley) scores both the recording and the drum stem.
+    The draft combines nearby evidence and checks resonance, sustain and isolated treble attacks.
     ADTOF's model is **CC BY-NC-SA 4.0 — personal, non-commercial use only**; the setup installs it from its own
     repository, localdrum doesn't ship it. Without it (`LOCALDRUM_NO_ADTOF=1`) a built-in finder is used
     (semi-adaptive NMF on the drum stem), which is clearly weaker.
   - `ChartCleanup` (Swift) then writes it down like a drummer would: snapped to the song's beat, one hi-hat state
-    per slot, two hands and two feet, bars of the same groove made consistent.
+    per slot, two hands and two feet, no automatic copying across bars. See [the review procedure](skill/transcription.md).
 - **Drum sound** — charts and your takes are rendered offline, faster than real time, through a drum instrument
   plugin (Audio Unit) you install, like the produced kits in GarageBand or Logic. **Open…** shows the plugin's own
   window for its kit and mix (kept per plugin in `~/.config/localdrum/plugins/<id>.plist`).

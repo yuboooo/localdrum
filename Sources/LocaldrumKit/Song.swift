@@ -103,6 +103,17 @@ public struct Song: Codable, Sendable, Hashable, Identifiable {
         guard beats.count > 1 else { return nil }
         return 60 * Double(beats.count - 1) / (beats.last! - beats.first!)
     }
+    /// Rebar a uniform recording for preview or use, leaving user-authored meters alone.
+    public func displaying(pickup: Int?, replacing old: Int?) -> Song {
+        func map(_ n: Int?) -> [MeterChange]? {
+            guard let n, n > 0, n < beatsPerBar else { return nil }
+            return [MeterChange(bar: 0, beats: n, beatType: 4), MeterChange(bar: 1, beats: beatsPerBar, beatType: 4)]
+        }
+        var copy = self
+        if meters == nil || meters == map(old) { copy.meters = map(pickup) }
+        return copy
+    }
+
     /// where bars start, with the time signature changes
     public var bars: BarMap { BarMap(beatsPerBar: beatsPerBar, changes: meters) }
     public var barCount: Int {
@@ -129,14 +140,14 @@ public struct Song: Codable, Sendable, Hashable, Identifiable {
 extension Song {
     /// A beat grid for a song from one take played along with it: beat tracking on the hits in song time, beat 1
     /// where the kicks and crashes are, extended over the whole song with the edge tempo.
-    public static func beats(fromTakeHits hits: [Hit], duration: Double, beatsPerBar: Int) -> [Double]? {
+    public static func beats(fromTakeHits hits: [Hit], duration: Double, beatsPerBar: Int, crashWeight: Double = 1.5) -> [Double]? {
         guard let r = BeatTracker.track(hits), let grid = Grid(beats: r.beats, subdivision: 1) else { return nil }
         // which beat is "1"
         var score = [Double](repeating: 0, count: beatsPerBar)
         for h in hits {
             let s = grid.nearest(h.t)
             guard abs(h.t - s.time) < 0.06 else { continue }
-            let w: Double = h.piece == .kick ? 1 : (h.piece.lane == .crash ? 1.5 : 0)
+            let w: Double = h.piece == .kick ? 1 : (h.piece.lane == .crash ? crashWeight : 0)
             score[((s.beat % beatsPerBar) + beatsPerBar) % beatsPerBar] += w
         }
         let phase = score.indices.max { score[$0] < score[$1] } ?? 0

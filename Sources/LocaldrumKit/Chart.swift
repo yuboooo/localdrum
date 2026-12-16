@@ -56,6 +56,8 @@ public struct Chart: Codable, Sendable {
     public var directions: [ChartDirection]?
     /// rehearsal marks written into the chart (nil: guessed from the playing, see `ScoreMarks.sections`)
     public var sections: [ChartSection]?
+    /// Optional short opening bar in quarters. Beat times and note positions stay fixed.
+    public var pickup: Int?
 
     public init(version: Int, parent: Int?, createdAt: Date = Date(), message: String, notes: [ChartNote], recording: Int? = nil,
                 directions: [ChartDirection]? = nil, sections: [ChartSection]? = nil) {

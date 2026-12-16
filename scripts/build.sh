@@ -5,7 +5,7 @@
 #   scripts/build.sh --open       build and open
 set -e
 cd "$(dirname "$0")/.."
-VERSION=0.8.0
+VERSION=0.9.1
 swift build -c release
 APP=build/localdrum.app
 mkdir -p build && touch build/.metadata_never_index      # keep the build copy out of Spotlight / Launchpad
@@ -23,7 +23,7 @@ cp .build/release/LocaldrumApp "$APP/Contents/MacOS/localdrum-app"
 cp .build/release/localdrum "$APP/Contents/MacOS/localdrum"
 cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 mkdir -p "$APP/Contents/Resources/transcriber"                                  # the chart maker (Python), set up on demand
-cp transcriber/localdrum_transcribe.py transcriber/requirements.txt "$APP/Contents/Resources/transcriber/"
+cp transcriber/decoder.py transcriber/evidence.py transcriber/localdrum_transcribe.py transcriber/requirements.txt "$APP/Contents/Resources/transcriber/"
 cp scripts/install-transcriber.sh "$APP/Contents/Resources/transcriber/install.sh"
 cp -R Resources/notation "$APP/Contents/Resources/notation"                     # drum notation (VexFlow, MIT)
 cp LICENSE "$APP/Contents/Resources/LICENSE.txt"

@@ -539,7 +539,7 @@ final class ChartMaker {
     private func notifyFinished(_ folder: SongFolder) {
         guard let song = try? folder.song() else { return }
         let c = UNMutableNotificationContent()
-        c.title = "Chart ready"
+        c.title = "Automatic draft ready"
         c.body = "\(song.title) — \(song.barCount) bars. Open localdrum to see it and play along."
         c.sound = .default
         UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "chart-\(song.id)", content: c, trigger: nil))
@@ -587,7 +587,7 @@ final class Worker: @unchecked Sendable {
     func start() {
         let p = Process()
         p.executableURL = python
-        p.arguments = [script.path, "--serve"]
+        p.arguments = ["-B", script.path, "--serve"]
         let inPipe = Pipe(), outPipe = Pipe()
         p.standardInput = inPipe
         p.standardOutput = outPipe

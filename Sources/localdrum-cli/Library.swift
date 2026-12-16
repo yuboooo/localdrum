@@ -46,6 +46,15 @@ func count(_ inBar: Double) -> String {
 }
 
 func chartOf(_ f: SongFolder, _ rest: [String]) -> (Chart, String) {
+    if rest.contains("--take") {
+        guard !rest.contains("--mine"), !rest.contains("--version"),
+              let name = value("--take", rest), let song = try? f.song(),
+              let (_, take) = SongLibrary.takes(forSongID: song.id).first(where: { $0.0.url.lastPathComponent == name }),
+              let chart = try? f.takeChart(take, name: name) else {
+            fail("Use --take <take folder> for a performance of this song with chartable hits")
+        }
+        return (chart, "take")
+    }
     let mine = rest.contains("--mine")
     let v = value("--version", rest).flatMap { Int($0.trimmingCharacters(in: CharacterSet(charactersIn: "v"))) }
     let chart = mine ? (v.flatMap(f.myChart) ?? f.currentMyChart()) : (v.flatMap(f.chart) ?? f.currentChart())
@@ -83,10 +92,15 @@ func chartCommand(_ rest: [String]) {
     let args = Array(rest.dropFirst())
     let positional = args.filter { !$0.hasPrefix("-") }
     switch sub {
+    case "evidence":
+        do { try chartEvidence(songArg(positional.first), separate: args.contains("--separate")) }
+        catch { fail("Cannot analyse recording. Check the recording, grid and chart maker setup. \(error)") }
+
     case "show":
         let f = songArg(positional.first)
-        guard let s = try? f.song() else { fail("can't read \(f.songFile.path)") }
+        guard var s = try? f.song() else { fail("can't read \(f.songFile.path)") }
         let (chart, line) = chartOf(f, args)
+        if !args.contains("--mine") && !args.contains("--take") { s = s.displaying(pickup: chart.pickup, replacing: f.currentChart()?.pickup) }
         let map = s.bars
         let range = barsArg(value("--bars", args)) ?? 0...max(0, s.barCount - 1)
         let notes = chart.notes.filter { range.contains(map.bar(at: $0.pos)) }
@@ -112,7 +126,7 @@ func chartCommand(_ rest: [String]) {
                        }])
             return
         }
-        print("\(s.title) — \(line == "song" ? "song's chart" : "my chart") v\(chart.version) (\(chart.message)) · \(map.changes[0].text) · "
+        print("\(s.title) — \(line == "song" ? "song's chart" : (line == "take" ? "take chart" : "my chart")) v\(chart.version) (\(chart.message)) · \(map.changes[0].text) · "
               + "\(Int((s.tempos?.first?.bpm ?? s.bpm ?? 0).rounded())) BPM · \(s.barCount) bars")
         let labels = Dictionary(ScoreMarks.labels(chart, bars: map, barCount: s.barCount).map { ($0.bar, $0.label) }, uniquingKeysWith: { a, _ in a })
         let marks = ScoreMarks.marks(chart.notes)
@@ -140,11 +154,18 @@ func chartCommand(_ rest: [String]) {
         }
 
     case "propose":
-        // localdrum chart propose <song> <notes.json> [--bars 12-15] [--mine] -m "what changed"
+        // localdrum chart propose <song> <notes.json> [--bars 12-15 | --pickup N] [--mine] -m "what changed"
         guard positional.count >= 2 else { fail("usage: chart propose <song> <notes.json> [--bars a-b] [--mine] -m \"what changed\"") }
         let f = songArg(positional[0])
         guard let s = try? f.song() else { fail("can't read \(f.songFile.path)") }
-        let file = readChartFile(positional[1], bars: s.bars)
+        let pickup = value("--pickup", args).flatMap(Int.init)
+        if args.contains("--pickup") {
+            guard let pickup, pickup > 0, pickup < s.beatsPerBar, f.hasAudio, f.currentChart() != nil,
+                  s.meters == nil, !args.contains("--mine"), !args.contains("--bars") else {
+                fail("--pickup needs a whole uniform song chart and a shorter opening bar in quarters")
+            }
+        }
+        let file = readChartFile(positional[1], bars: s.displaying(pickup: pickup, replacing: nil).bars)
         let notes = file.notes
         let bars = barsArg(value("--bars", args))
         let msg = value("-m", args) ?? value("--message", args) ?? "Edited"
@@ -153,7 +174,7 @@ func chartCommand(_ rest: [String]) {
         }
         do {
             let v = try SongLibrary.propose(notes, bars: bars, message: msg, in: f, line: args.contains("--mine") ? .mine : .song,
-                                            directions: file.directions, sections: file.sections)
+                                            directions: file.directions, sections: file.sections, pickup: pickup)
             print("v\(v) written (not in use): compare it with the one in use in the app, then use it or not")
         } catch { fail("couldn't write it: \(error)") }
 
@@ -195,8 +216,9 @@ func chartCommand(_ rest: [String]) {
     case "export":
         // localdrum chart export <song> --musicxml <out> [--mine] [--version N]
         let f = songArg(positional.first)
-        guard let s = try? f.song(), let out = value("--musicxml", args) else { fail("usage: chart export <song> --musicxml <out.musicxml> [--mine] [--version N]") }
+        guard var s = try? f.song(), let out = value("--musicxml", args) else { fail("usage: chart export <song> --musicxml <out.musicxml> [--mine] [--version N]") }
         let (chart, _) = chartOf(f, args)
+        if !args.contains("--mine") && !args.contains("--take") { s = s.displaying(pickup: chart.pickup, replacing: f.currentChart()?.pickup) }
         let info = ScoreInfo(title: s.title, artist: s.artist, transcriber: f.hasAudio ? Settings.load().yourName : nil, bpm: s.tempos?.first?.bpm ?? s.bpm,
                              beatsPerBar: s.beatsPerBar, meters: s.meters, tempos: s.tempos)
         let xml = MusicXML.document(chart: chart, info: info, barCount: s.barCount,
@@ -230,15 +252,16 @@ func chartCommand(_ rest: [String]) {
 
     default:
         print("""
-        localdrum chart show <song> [--bars 12-15] [--version N] [--mine] [--json]
+        localdrum chart evidence <song> [--separate] --json
+        localdrum chart show <song> [--bars 12-15] [--version N] [--mine | --take <folder>] [--json]
         localdrum chart versions <song> [--mine]
-        localdrum chart propose <song> <notes.json> [--bars 12-15] [--mine] -m "what changed"
+        localdrum chart propose <song> <notes.json> [--bars 12-15 | --pickup N] [--mine] -m "what changed"
         localdrum chart new --title T --bpm N --bars N [--time 7/8] [--meters "9:4/4"] [--tempos "1:96, 17:120"]
                             [--artist A] [--notes chart.json] [-m msg]
         localdrum chart time <song> "1:4/4, 9:7/8"      time signatures from those bars on
         localdrum chart tempo <song> "1:96, 17.3:120"   tempo changes (charts without a recording)
         localdrum chart import <file.musicxml|.xml|.mid> [--title T] [--artist A] [--source URL]
-        localdrum chart export <song> --musicxml <out> [--version N] [--mine]
+        localdrum chart export <song> --musicxml <out> [--version N] [--mine | --take <folder>]
         <song>: folder name (or prefix), part of the title, or "current" (on screen in the app).
         notes.json: [{"bar": 9, "beat": 2.5, "piece": "snare", "velocity": 90}, …] (as printed: bar 9, the "&" of 2;
                     or "pos": quarter notes from the start), optional per note: "sticking" R/L/B, "grace" 1 flam /
@@ -383,7 +406,7 @@ func statusCommand(_ rest: [String]) {
         var s = "on screen: \(c.page)"
         if let name = c.song {
             s += " — \(c.title ?? name) [\(name)]"
-            if let l = c.line { s += ", \(l == "mine" ? "my chart" : "song's chart")" }
+            if let l = c.line { s += ", \(l == "mine" ? "my chart" : (l == "take" ? "take chart" : "song's chart"))" }
             if let v = c.version { s += " v\(v)" }
             if let v = c.comparing { s += ", comparing with v\(v)" }
             if let b = c.selectedBar { s += ", bar \(b) selected" }

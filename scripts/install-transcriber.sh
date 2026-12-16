@@ -14,7 +14,7 @@ UV="$(command -v uv || true)"
 echo "Setting up the chart maker in $ENV"
 "$UV" venv --python 3.12 "$ENV" --allow-existing
 "$UV" pip install --python "$ENV/bin/python" -r "$REQ"
-# ADTOF: the best open drum transcription model for real music (Zehren et al. 2023, PyTorch port by X. Riley).
+# ADTOF: drum transcription model (Zehren et al. 2023, PyTorch port by X. Riley).
 # Its model is licensed CC BY-NC-SA 4.0 — free for personal, non-commercial use only. Installed from its own
 # repository, not shipped with localdrum. Skip with LOCALDRUM_NO_ADTOF=1 (the built-in NMF finder is used then).
 if [[ -z "$LOCALDRUM_NO_ADTOF" ]]; then

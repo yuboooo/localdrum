@@ -142,6 +142,10 @@ final class AppModel {
     var showNewChart = false
     var showImportChart = false
     var importNote: String?
+    func transcribeWithAgent(_ folder: SongFolder) {
+        askAgent("Transcribe the entire recording for song folder \(folder.url.lastPathComponent) using the localdrum transcription SOP. Review the audio evidence and propose a new song chart.")
+    }
+
     /// Ask the agent something about what's on screen (the panel opens if closed).
     func askAgent(_ text: String, in dir: URL? = nil) {
         showAgent = true

@@ -218,7 +218,9 @@ final class AgentSession: NSObject, ObservableObject, LocalProcessTerminalViewDe
             let flags = "--settings \(shq(json)) --append-system-prompt \(shq(Self.brief(kind))) --add-dir \(shq(Paths.home.path)) --add-dir \(shq(Paths.takesRoot.path))"
             cmd = fresh ? "exec claude \(flags)" : "claude --continue \(flags) || exec claude \(flags)"
         case .codex:
-            let flags = "-c \(shq("developer_instructions=" + tomlString(Self.brief(kind)))) --add-dir \(shq(Paths.home.path)) --add-dir \(shq(Paths.takesRoot.path))"
+            // --sandbox workspace-write: newer Codex defaults to read-only, which ignores --add-dir ("do not allow
+            // additional writable roots"). The agent needs to write the library and its settings.
+            let flags = "-c \(shq("developer_instructions=" + tomlString(Self.brief(kind)))) --sandbox workspace-write --add-dir \(shq(Paths.home.path)) --add-dir \(shq(Paths.takesRoot.path))"
             let flag = dir + "/.codex-session"
             let resume = !fresh && FileManager.default.fileExists(atPath: flag)
             FileManager.default.createFile(atPath: flag, contents: Data())

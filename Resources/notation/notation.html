@@ -9,6 +9,7 @@
 <head>
 <meta charset="utf-8">
 <style>
+.hide-trouble rect.trouble-highlight { fill: transparent; }
   :root { color-scheme: light dark; }
   html, body { margin: 0; padding: 0; background: transparent; font: 12px -apple-system, sans-serif; }
   #score { padding: 8px 12px 24px; position: relative; }
@@ -299,6 +300,7 @@ function drawItem(ctx, svg, it, k, x, y, w, first, data, track) {
       const r = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
       r.setAttribute('x', x); r.setAttribute('y', y + 24); r.setAttribute('width', w); r.setAttribute('height', 70);
       r.setAttribute('rx', 6);
+      if (bg === 'trouble') r.setAttribute('class', 'trouble-highlight');
       r.setAttribute('fill', bg === 'pending' ? 'rgba(10,132,255,0.14)' : bg === 'trouble' ? 'rgba(255,149,0,0.18)'
         : bg === 'diff' ? 'rgba(175,82,222,0.13)' : 'transparent');
       if (it.bars.some(b => b.index === data.selected)) { r.setAttribute('stroke', '#0a84ff'); r.setAttribute('stroke-width', '2'); }

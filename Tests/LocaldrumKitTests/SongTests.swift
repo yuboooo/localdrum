@@ -164,7 +164,7 @@ func songTake(bars: Int = 8, offset: Double = 10, jitterMs: Double = 2, skipKick
     try? FileManager.default.removeItem(at: root)
 }
 
-@Test func cleanupUsesRepetition() throws {
+@Test func cleanupPreservesBreaksAndFills() throws {
     // 8 identical bars at 120 BPM; bar 5 is missing its 2nd kick and has a stray, unsure tom
     let grid = try #require(Grid(beats: (0..<40).map { Double($0) * 0.5 }, subdivision: 4))
     var raw: [AudioNote] = []
@@ -181,8 +181,8 @@ func songTake(bars: Int = 8, offset: Double = 10, jitterMs: Double = 2, skipKick
     raw.append(AudioNote(t: 0.25, piece: .hihatOpen, velocity: 60, confidence: 0.4))
     let out = ChartCleanup.clean(raw, grid: grid, beatsPerBar: 4)
     let bar5 = out.filter { $0.pos >= 20 && $0.pos < 24 }
-    #expect(bar5.filter { $0.piece == .kick }.count == 2)          // filled in from the family
-    #expect(!out.contains { $0.piece == .tom1 })                    // stray dropped
+    #expect(bar5.filter { $0.piece == .kick }.count == 1)          // do not invent a kick
+    #expect(out.contains { $0.piece == .tom1 })                     // preserve the variation
     #expect(!out.contains { $0.piece == .hihatOpen })               // one hi-hat state per slot
     #expect(out.filter { $0.pos < 4 }.count == 12)
 }
@@ -340,4 +340,82 @@ func songTake(bars: Int = 8, offset: Double = 10, jitterMs: Double = 2, skipKick
     let same = Set(folder.chart(1)!.notes.map(\.key)).intersection(folder.chart(r.version)!.notes.map(\.key)).count
     #expect(Double(same) / Double(folder.chart(1)!.notes.count) > 0.95)      // the same chart, not shifted
     try? FileManager.default.removeItem(at: root)
+}
+
+@Test func pickupPreviewAndRevertKeepAudioPositions() throws {
+    let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let f = SongFolder(url: root)
+    try f.save(Song(id: "test", title: "Test", artist: "", duration: 8, beats: (0...16).map { Double($0)/2 }))
+    let notes = [ChartNote(pos: 3, piece: .crash, velocity: 99)]
+    try SongLibrary.propose(notes, message: "Base", in: f)
+    try SongLibrary.propose(notes, message: "Pickup", in: f, pickup: 3)
+    #expect(try f.song().bars.start(1) == 4)
+    try SongLibrary.revert(to: 2, in: f)
+    #expect(try f.song().bars.start(1) == 3)
+    #expect(try f.song().grid?.time(atPosition: 3) == 1.5)
+    try SongLibrary.propose(notes, message: "Child", in: f)
+    #expect(f.chart(3)?.pickup == 3)
+    var legacy = try f.song()
+    legacy.meters = nil
+    try f.save(legacy)
+    try SongLibrary.revert(to: 3, in: f)
+    #expect(try f.song().bars.start(1) == 3)
+    try Data().write(to: f.recordingFile)
+    let restored = try #require(f.song().meters)
+    try SongLibrary.setMeters(f, restored)
+    #expect(try f.song().beatsPerBar == 4)
+    try SongLibrary.revert(to: 1, in: f)
+    #expect(try f.song().bars.start(1) == 4)
+    #expect(f.currentChart()?.notes.first?.pos == 3)
+}
+
+@Test func cleanupCountsPedalAsAFoot() throws {
+    let grid = try #require(Grid(beats: [0, 0.5, 1], subdivision: 4))
+    let drums: [DrumPiece] = [.kick, .hihatPedal, .snare, .tom3]
+    let raw = drums.map { AudioNote(t: 0.5, piece: $0, velocity: 90, confidence: 0.7) }
+    #expect(ChartCleanup.clean(raw, grid: grid, beatsPerBar: 4).count == 4)
+}
+
+@Test func audioFillChangesSubdivisionLocally() {
+    let raw = [0.01, 0.25, 0.5, 0.75, 0.96, 1.29, 1.29, 1.62, 2.01, 2.25]
+    let expected: [Double] = [0, 0.25, 0.5, 0.75, 1, 4.0/3, 4.0/3, 5.0/3, 2, 2.25]
+    #expect(ChartCleanup.audioPositions(raw) == expected)
+}
+
+@Test func repeatedKickPairsAndCrashesAgreeOnPickup() {
+    var notes: [ChartNote] = []
+    for beat in stride(from: 3, through: 47, by: 4) {
+        for pos in [beat, beat+1] {
+            notes.append(ChartNote(pos: Double(pos), piece: .kick, velocity: 90))
+        }
+    }
+    #expect(ChartCleanup.openingBar(notes) == nil)
+    for beat in [3, 11, 19, 27] {
+        notes.append(ChartNote(pos: Double(beat), piece: .crash, velocity: 100))
+    }
+    #expect(ChartCleanup.openingBar(notes) == 3)
+}
+
+@Test func independentTakeCharts() throws {
+    let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let first = songTake(), second = songTake(skipKickInBar: 3, seed: 11)
+    let f = try #require(try SongLibrary.ingest(first, name: "one", root: root))
+    let mine = try #require(f.currentMyChart())
+    try SongLibrary.ingest(second, name: "two", root: root)
+    let files = try FileManager.default.contentsOfDirectory(atPath: f.url.appending(path: "charts-takes").path)
+    #expect(files.sorted() == ["one.json", "two.json"])
+    let a = try #require(try f.takeChart(first, name: "one"))
+    let b = try #require(try f.takeChart(second, name: "two"))
+    #expect(a.notes == mine.notes)
+    #expect(a.notes != b.notes)
+    let before = f.myProposals().pending.count
+    let restored = try #require(try f.takeChart(second, name: "older"))
+    #expect(restored.notes == b.notes)
+    #expect(try f.takeChart(first, name: "one")?.notes == a.notes)
+    #expect(f.currentMyChart()?.notes == mine.notes)
+    #expect(f.currentChart() == nil)
+    #expect(f.myProposals().pending.count == before)
+    #expect(try f.takeChart(first, name: "../bad") == nil)
 }

@@ -21,7 +21,7 @@ final class ChartPlayer {
     private(set) var followsMusicApp = false
     var sound: Sound = .mac { didSet { if oldValue != sound { restart() } } }
     var speed = 1.0 { didSet { if oldValue != speed { restart() } } }
-    var loop: ClosedRange<Double>? { didSet { if oldValue != loop { restart() } } }
+    private(set) var loop: ClosedRange<Double>?
     /// What you hear: four tracks, each on or off with its own level (like a stem player).
     /// - music: the song without its drums (or the whole song, if it hasn't been split)
     /// - songDrums: the song's own drums, separated from the recording
@@ -56,7 +56,7 @@ final class ChartPlayer {
         else if musicOn && (!split || songDrumsOn) { parts.append("the song") }
         else if musicOn { parts.append("the song without its drums") }
         else if split && songDrumsOn { parts.append("only the song's drums") }
-        if chartOn { parts.append((line == .mine ? "my chart" : "the song's chart") + " (played by the kit)") }
+        if chartOn { parts.append((isTakeChart ? "take chart" : line == .mine ? "my chart" : "the song's chart") + " (played by the kit)") }
         if takeOn, let m = mine { parts.append("my take of \(m.name) (what I played, in step with the song)") }
         return parts.isEmpty ? "Nothing — turn a track on" : "You hear " + parts.joined(separator: " + ")
     }
@@ -80,7 +80,7 @@ final class ChartPlayer {
     /// Record a take along with the song from where the playhead is (looping stops). Stop with `stopRecording()`.
     func record() {
         guard !isRecording, song != nil else { return }
-        loop = nil
+        clearLoop()
         // you play the drums: hear the song without them, and no other drums
         musicOn = true
         if folder?.hasStems == true { songDrumsOn = false }
@@ -134,7 +134,7 @@ final class ChartPlayer {
         if !FileManager.default.fileExists(atPath: url.path) {
             guard ChartRenderer.render(hits.map { ($0.t, $0.piece, $0.velocity) }, duration: song.duration, to: url) != nil else { return }
         }
-        mine = (Format.date(take.createdAt), url, folder, tightened)
+        mine = (Format.takeLabel(take), url, folder, tightened)
         if takeOn { restart() } else { takeOn = true }
         applyMix()
     }
@@ -159,7 +159,7 @@ final class ChartPlayer {
     // playback clock
     @ObservationIgnored private var startHost = 0.0
     @ObservationIgnored private var startT = 0.0
-    @ObservationIgnored private var pausedAt = 0.0
+    private var pausedAt = 0.0
     @ObservationIgnored private var rendered = false
     @ObservationIgnored private var timer: Timer?
     // MIDI (kit)
@@ -177,7 +177,10 @@ final class ChartPlayer {
     /// which chart is loaded (rendered audio is cached per chart and version)
     private(set) var line: SongLibrary.Line = .song          // observed: the "You hear …" line names it
 
-    func load(song: Song, chart: Chart, folder: SongFolder, kit: KitMap, line: SongLibrary.Line = .song) {
+    private(set) var isTakeChart = false
+
+    func load(song: Song, chart: Chart, folder: SongFolder, kit: KitMap, line: SongLibrary.Line = .song, isTakeChart: Bool = false) {
+        self.isTakeChart = isTakeChart
         let same = songID == song.id && self.line == line && self.chart?.version == chart.version && self.chart?.notes == chart.notes
         self.line = line
         if songID != song.id { stop(); loop = nil; mine = nil }
@@ -200,7 +203,7 @@ final class ChartPlayer {
 
     // MARK: position
 
-    /// Song time now. Polled by the views (not observed: no page redraws while playing).
+    /// Song time now. Views poll the playback clock and observe seeks while paused.
     var position: Double {
         guard isPlaying else { return pausedAt }
         if followsMusicApp { return model?.nowPlaying.map { $0.position(at: HostClock.now()) } ?? pausedAt }
@@ -221,7 +224,8 @@ final class ChartPlayer {
     func play(from t: Double? = nil) {
         guard song != nil, chart != nil else { NSLog("localdrum: play — nothing loaded"); return }
         let from = t ?? pausedAt
-        start(at: (from >= duration - 0.5) ? 0 : from, followMusicApp: false)
+        let insideLoop = loop.map { from >= $0.lowerBound && from < $0.upperBound } ?? false
+        start(at: !insideLoop && from >= duration - 0.5 ? 0 : from, followMusicApp: false)
     }
 
     /// Play the chart along with the song in the music app (it must be playing this song).
@@ -238,6 +242,20 @@ final class ChartPlayer {
         if isRecording { stopRecording() }
         halt()
         pausedAt = 0
+    }
+
+    /// Set the loop and move to its first beat, keeping the current play/pause state.
+    func setLoop(_ range: ClosedRange<Double>) {
+        guard !isRecording, !followsMusicApp else { return }
+        loop = range
+        seek(to: range.lowerBound)
+    }
+
+    func clearLoop() {
+        guard loop != nil else { return }
+        let from = position
+        loop = nil
+        if isPlaying && !followsMusicApp { start(at: from, followMusicApp: false) }
     }
 
     /// Jump to song time `t` (keeps playing if playing).
@@ -259,7 +277,7 @@ final class ChartPlayer {
     private func start(at from: Double, followMusicApp follow: Bool) {
         halt()
         guard let song, let chart, let folder, let audio = model?.audio else { NSLog("localdrum: start — not ready"); return }
-        if let l = loop, !follow, from < l.lowerBound - 0.01 || from > l.upperBound { loop = nil }
+        if let l = loop, !follow, from < l.lowerBound - 0.01 || from >= l.upperBound { loop = nil }
         startT = from
         startHost = HostClock.now() + 0.2
         followsMusicApp = follow

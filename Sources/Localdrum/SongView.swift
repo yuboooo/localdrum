@@ -14,10 +14,21 @@ struct SongView: View {
     @State private var noGaps = false
     /// chart · review · versions · takes
     @State private var tab = ProcessInfo.processInfo.environment["LOCALDRUM_TAB"] ?? "chart"       // (LOCALDRUM_TAB: checking the UI)
+    @AppStorage("showTroubleHighlights") private var showTroubleHighlights = true
     @AppStorage("songChartStyle") private var style = "notation"
 
     /// which chart the page shows: the song's (made from its audio) or mine (made from my takes)
-    @State private var line: SongLibrary.Line = .song
+    private enum ChartSource: Hashable {
+        case song, mine, take(String)
+    }
+    @State private var sourceSelection: ChartSource = .song
+    private var line: SongLibrary.Line { sourceSelection == .song ? .song : .mine }
+
+    private func selectChart(_ source: ChartSource) {
+        preview = nil
+        sourceSelection = source
+        tab = "chart"
+    }
     /// a version of the song's chart being looked at (and compared with the one in use) before using it
     @State private var preview: Int? = ProcessInfo.processInfo.environment["LOCALDRUM_COMPARE"].flatMap { Int($0) }   // (checking the UI)
 
@@ -37,6 +48,7 @@ struct SongView: View {
         var takes: [(TakeFolder, Take, TakeVsChart?)]
         var spots: [TroubleSpot]
         var recordings: [SongRecording] = []
+        var takeName: String? = nil
     }
 
     var body: some View {
@@ -67,9 +79,9 @@ struct SongView: View {
                 ProgressView()
             }
         }
-        .task(id: "\(model.songsRevision)-\(model.chartMaker.revision)-\(line == .mine)-\(preview ?? 0)") { data = load() }
+        .task(id: "\(model.songsRevision)-\(model.chartMaker.revision)-\(sourceSelection)-\(preview ?? 0)") { data = load() }
         // what's on screen, for the agent: this song, the chart and version shown, the selected bar, the playhead
-        .task(id: "\(data?.chart?.version ?? -1)-\(data?.inUse?.version ?? -1)-\(line == .mine)-\(selectedBar ?? -1)") {
+        .task(id: "\(data?.chart?.version ?? -1)-\(data?.inUse?.version ?? -1)-\(line == .mine)-\(data?.takeName ?? "")-\(selectedBar ?? -1)") {
             publishStage()
             while !Task.isCancelled {
                 publishContext()
@@ -115,10 +127,10 @@ struct SongView: View {
         let bar = d.song.grid.map { d.song.bars.bar(at: $0.position(at: at)) + 1 }
         let shown = d.chart?.version, inUse = d.inUse?.version
         model.agentLink.publish(AppContext(page: "song", song: folder.url.lastPathComponent, title: d.song.title, artist: d.song.artist,
-                                           line: line == .mine ? "mine" : "song", version: inUse ?? shown,
+                                           line: d.takeName != nil ? "take" : (line == .mine ? "mine" : "song"), version: inUse ?? shown,
                                            comparing: shown != inUse ? shown : nil, selectedBar: selectedBar.map { $0 + 1 },
                                            playheadBar: player.isPlaying || at > 0.01 ? bar : nil,
-                                           playheadSeconds: player.isPlaying || at > 0.01 ? (at * 10).rounded() / 10 : nil))
+                                           playheadSeconds: player.isPlaying || at > 0.01 ? (at * 10).rounded() / 10 : nil, take: d.takeName))
     }
 
     private func load() -> SongData? {
@@ -131,6 +143,13 @@ struct SongView: View {
         let spots = (shown?.isDraft == false ? chart : nil).map { Coach.troubleSpots(takes.compactMap(\.2), song: song, chart: $0) } ?? []
         let mine = folder.currentMyChart()
         let recs = folder.recordings()
+        if case let .take(name) = sourceSelection {
+            let row = takes.first { $0.0.url.lastPathComponent == name }
+            let score = row.flatMap { try? folder.takeChart($0.1, name: name) }
+            return SongData(song: song, chart: score, songChart: chart, myChart: mine, inUse: score,
+                            isDraft: false, audio: folder.audioChart(), versions: [], book: ProposalBook(),
+                            takes: takes, spots: [], recordings: recs, takeName: name)
+        }
         if line == .mine, let mine {
             let shownMine = preview.flatMap(folder.myChart) ?? mine
             return SongData(song: song, chart: shownMine, songChart: chart, myChart: mine, inUse: mine, isDraft: false, audio: folder.audioChart(),
@@ -138,7 +157,8 @@ struct SongView: View {
                             takes: takes, spots: [], recordings: recs)
         }
         let shownSong = (shown?.isDraft == false ? preview.flatMap(folder.chart) : nil) ?? chart
-        return SongData(song: song, chart: shownSong, songChart: chart, myChart: mine, inUse: chart, isDraft: shown?.isDraft ?? false,
+        let displayed = song.displaying(pickup: shownSong?.pickup, replacing: chart?.pickup)
+        return SongData(song: displayed, chart: shownSong, songChart: chart, myChart: mine, inUse: chart, isDraft: shown?.isDraft ?? false,
                         audio: folder.audioChart(), versions: folder.versions().compactMap(folder.chart).reversed(),
                         book: preview == nil ? folder.proposals() : ProposalBook(), takes: takes, spots: preview == nil ? spots : [],
                         recordings: recs)
@@ -296,6 +316,12 @@ struct SongView: View {
             }
             .disabled(d.chart == nil || d.isDraft)
             AddToSpaceMenu(item: folder.url.lastPathComponent, take: false)
+            if folder.hasAudio && line == .song && !d.isDraft && d.chart != nil {
+                Button("Transcribe with Agent") {
+                    model.transcribeWithAgent(folder)
+                }
+                .help("Check the recording and drum stem section by section and propose a version to compare")
+            }
             Section("Other ways to get a chart") {
                 Button("From an Audio File of This Song…") { pickFile = true }
                 if !d.takes.isEmpty {
@@ -327,6 +353,24 @@ struct SongView: View {
 
     // MARK: chart
 
+    private func chartPicker(_ d: SongData) -> some View {
+        Picker("Chart", selection: Binding(get: { sourceSelection }, set: selectChart)) {
+            Text("Song's chart").tag(ChartSource.song)
+            Text("My chart").tag(ChartSource.mine).disabled(d.myChart == nil)
+            if !d.takes.isEmpty {
+                Divider()
+                ForEach(d.takes, id: \.0) { f, t, _ in
+                    Text("My take · \(Format.takeLabel(t))")
+                        .tag(ChartSource.take(f.url.lastPathComponent))
+                }
+            }
+        }
+        .pickerStyle(.menu)
+        .labelsHidden()
+        .fixedSize()
+        .help("Choose the song, your edited chart, or one performance. Audio tracks are selected separately.")
+    }
+
     private func chartTimeline(_ d: SongData) -> some View {
         let song = d.song
         let grid = song.grid
@@ -347,15 +391,8 @@ struct SongView: View {
         let barSeconds = song.bpm.map { 60 / $0 * Double(bpb) } ?? 2
         return VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Picker("", selection: Binding(get: { line }, set: { line = $0; preview = nil })) {
-                    Text(d.isDraft ? "Song's chart (draft)" : "Song's chart").tag(SongLibrary.Line.song)
-                    Text("My chart").tag(SongLibrary.Line.mine)
-                }
-                .pickerStyle(.segmented)
-                .fixedSize()
-                .disabled(d.myChart == nil)
-                .help(d.myChart == nil ? "Record a take (● in the player) — it becomes your chart" : "The song's chart, or yours (built from your takes)")
-                if let c = d.chart, !d.isDraft { versionMenu(c, d) }
+                chartPicker(d)
+                if let c = d.chart, !d.isDraft, d.takeName == nil { versionMenu(c, d) }
                 Picker("", selection: $style) {
                     Text("Notation").tag("notation")
                     Text("Lanes").tag("lanes")
@@ -369,23 +406,35 @@ struct SongView: View {
                     HStack(spacing: 12) {
                         if !d.book.pending.isEmpty { swatch(Color.accentColor.opacity(0.15), "Changes to review") }
                         if line == .mine { swatch(Color.purple.opacity(0.18), "Differs from the song's chart") }
-                        else if !d.spots.isEmpty { swatch(Color.orange.opacity(0.18), "Keeps going wrong") }
                     }
                     Color.clear.frame(width: 0, height: 0)
                 }
                 .font(.caption)
                 .foregroundStyle(.secondary)
+                if !d.spots.isEmpty {
+                    Toggle(isOn: $showTroubleHighlights) {
+                        Label("Trouble spots", systemImage: "highlighter")
+                    }
+                    .toggleStyle(.button)
+                    .tint(.orange)
+                    .fixedSize()
+                    .help("Show or hide orange highlights. Practice suggestions stay in Review.")
+                }
                 if style == "lanes" {
                     Image(systemName: "minus.magnifyingglass").foregroundStyle(.secondary)
                     Slider(value: $barWidth, in: 16...160).frame(width: 140)
                     Image(systemName: "plus.magnifyingglass").foregroundStyle(.secondary)
                 }
             }
-            if line == .mine {
+            if d.takeName != nil {
+                Text(d.chart == nil ? "No chart available for this take. Check the beat grid and recorded hits." :
+                     "This take only · \(d.chart?.notes.count ?? 0) notes aligned to the song. Purple marks bars that differ from the song.")
+                    .font(.callout).foregroundStyle(.secondary)
+            } else if line == .mine {
                 Text("Your chart — built from your takes. Bars that differ from the song's chart are purple; your newer takes propose changes under Review. The song's chart is never changed.")
                     .font(.callout).foregroundStyle(.secondary)
             }
-            if let chart = d.chart { Transport(song: song, chart: chart, folder: folder, line: line) }
+            if let chart = d.chart { Transport(song: song, chart: chart, folder: folder, line: line, isTakeChart: d.takeName != nil) }
             if style == "notation", let chart = d.chart {
                 let player = model.chartPlayer!
                 NotationView(bars: NotationView.bars(chart: chart, song: song, pending: pendingBars, trouble: troubleBars,
@@ -395,6 +444,7 @@ struct SongView: View {
                              info: NotationView.info(song: song, transcriber: credit),
                              sections: ScoreMarks.sections(chart, bars: map, barCount: song.barCount),
                              selected: selectedBar,
+                             showTroubleHighlights: showTroubleHighlights,
                              beats: song.beats,
                              clock: { .init(pos: player.position, playing: player.isPlaying && !player.followsMusicApp || player.isPlaying,
                                             speed: player.followsMusicApp ? 1 : player.speed, loop: player.loop,
@@ -417,7 +467,7 @@ struct SongView: View {
                             for bar in firstBar..<max(firstBar, song.barCount) {
                                 let a = x(g.time(atPosition: map.start(bar))), b = x(g.time(atPosition: map.end(bar)))
                                 let r = CGRect(x: a, y: 0, width: b - a, height: size.height)
-                                if troubleBars.contains(bar) { ctx.fill(Path(r), with: .color(.orange.opacity(0.18))) }
+                                if showTroubleHighlights && troubleBars.contains(bar) { ctx.fill(Path(r), with: .color(.orange.opacity(0.18))) }
                                 if let audio = d.audio, d.isDraft || d.chart == nil, !audio.isCovered((g.time(atPosition: map.start(bar)) + g.time(atPosition: map.end(bar))) / 2) {
                                     ctx.fill(Path(r), with: .color(.secondary.opacity(0.10)))        // not heard yet
                                 }
@@ -575,7 +625,7 @@ struct SongView: View {
                         }
                         Spacer()
                         if r.inUse {
-                            Button("Make a New Chart") { line = .song; cm.remake(folder); tab = "chart" }
+                            Button("Make a New Chart") { selectChart(.song); cm.remake(folder) }
                                 .disabled(!charted || cm.phase == .making)
                                 .help("Chart the song again from this recording — a new version; the one in use stays until you switch")
                         } else {
@@ -626,7 +676,7 @@ struct SongView: View {
             Spacer()
             Button("Listen to My Version") { model.chartPlayer.listen(to: f, take: t, tightened: false) }
                 .buttonStyle(.borderedProminent)
-            Button("See My Chart") { line = .mine }
+            Button("See Take Chart") { selectChart(.take(name)) }
             Button { model.lastSongTake = nil } label: { Image(systemName: "xmark") }.buttonStyle(.borderless)
         }
         .padding(14)
@@ -654,6 +704,7 @@ struct SongView: View {
                         }
                     }
                     HStack(spacing: 8) {
+                        Button("Show Chart") { selectChart(.take(f.url.lastPathComponent)) }
                         Button { model.chartPlayer.listen(to: f, take: t, tightened: false); tab = "chart" } label: { Label("Listen", systemImage: "play.fill") }
                             .help("Your drums with the song's music — kept in step with the song (your drift taken out), your feel kept")
                         Menu {
@@ -756,5 +807,11 @@ struct FlowButtons: View {
         }
         .controlSize(.small)
         .buttonStyle(.bordered)
+    }
+}
+
+extension Format {
+    static func takeLabel(_ take: Take) -> String {
+        "\(take.createdAt.formatted(date: .abbreviated, time: .standard)) · \(duration(take.duration))"
     }
 }
