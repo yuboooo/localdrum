@@ -71,7 +71,7 @@ struct NotationView: NSViewRepresentable {
     /// `against`: compare with that version note by note — notes it lacks are marked added, notes only it has are
     /// listed as removed (same drum within 1/12 beat counts as the same note).
     static func bars(chart: Chart, song: Song, pending: Set<Int>, trouble: Set<Int>, differs: Set<Int> = [],
-                     against: Chart? = nil) -> [Bar] {
+                     against: Chart? = nil, speed: Double = 1) -> [Bar] {
         let map = song.bars
         let count = max(song.barCount, (chart.notes.map { map.bar(at: $0.pos) }.max() ?? -1) + 1)
         guard count > 0 else { return [] }
@@ -102,7 +102,9 @@ struct NotationView: NSViewRepresentable {
             bar.start = start; bar.len = end - start; bar.num = meter.beats; bar.den = meter.beatType
             bar.groups = meter.groups.map { Double($0) * unit }
             bar.time = map.changes(at: b)
-            bar.tempo = b == 0 ? nil : tempos.first { $0.pos >= start - 1e-6 && $0.pos < end - 1e-6 }?.bpm
+            if b > 0, let tempo = tempos.first(where: { $0.pos >= start - 1e-6 && $0.pos < end - 1e-6 }) {
+                bar.tempo = tempo.bpm * speed
+            }
             bar.label = labels[b]
             bar.dirs = dirs.filter { $0.pos >= start - 1e-6 && $0.pos < end - 1e-6 }.map { Bar.Dir(pos: $0.pos - start, kind: $0.kind, text: $0.text) }
             return bar
@@ -110,8 +112,9 @@ struct NotationView: NSViewRepresentable {
     }
 
     /// The heading of a chart: title, artist, who transcribed it, tempo.
-    static func info(song: Song, transcriber: String?) -> ScoreInfo {
-        ScoreInfo(title: song.title, artist: song.artist, transcriber: transcriber, bpm: song.tempos?.first?.bpm ?? song.bpm,
+    static func info(song: Song, transcriber: String?, speed: Double = 1) -> ScoreInfo {
+        ScoreInfo(title: song.title, artist: song.artist, transcriber: transcriber,
+                  bpm: ChartPlayer.baseTempo(for: song).map { $0 * speed },
                   beatsPerBar: song.beatsPerBar, meters: song.meters, tempos: song.tempos)
     }
 

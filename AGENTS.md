@@ -32,7 +32,7 @@
   out, library changes in), `ClickTrack` (the click as a track for charts without a recording), `NewChartView`, `SpaceViews` (space page,
   guided session, library and takes lists), `StageServer` (the iPad stage: listener, pairing code in the Keychain, what pages publish), `SessionRunner` (a day played block by block: exercise loop, take,
   tempo steps on clean loops),
-  `Transport` (song player UI: waveform seeking, loop by bar number, speed, mix), `NotationView` (WKWebView + `Resources/notation/notation.html`, VexFlow; the same page lays out PDF pages for `ScoreExport`), views (`PracticeView`,
+  `Transport` (song player UI: waveform seeking, loop by bar number, percentage and BPM speed controls, mix), `NotationView` (WKWebView + `Resources/notation/notation.html`, VexFlow; the same page lays out PDF pages for `ScoreExport`), views (`PracticeView`,
   `TakeView`, `SongView`, `KitView`, `SettingsView`).
 - `transcriber/` — the chart maker (Python, own environment; `scripts/install-transcriber.sh`): Demucs separation +
   ADTOF hits (or the built-in NMF finder) in `localdrum_transcribe.py` (`--serve` for the app), `evidence.py` (mix and stem analysis for the draft and CLI), `skill/transcription.md` (agent review), `evaluate.py`

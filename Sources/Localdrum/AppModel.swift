@@ -785,8 +785,8 @@ final class AppModel {
         case .previousBar, .nextBar:
             let b = map.bar(at: g.position(at: p.position) + 0.05) + (c == .nextBar ? 1 : -1)
             p.seek(to: max(0, g.time(atPosition: map.start(max(0, b)))))
-        case .faster: p.speed = min(1, ((p.speed + 0.05) * 20).rounded() / 20)
-        case .slower: p.speed = max(0.5, ((p.speed - 0.05) * 20).rounded() / 20)
+        case .faster: p.speed = min(ChartPlayer.speedRange.upperBound, ((p.speed + 0.05) * 20).rounded() / 20)
+        case .slower: p.speed = max(ChartPlayer.speedRange.lowerBound, ((p.speed - 0.05) * 20).rounded() / 20)
         default: break
         }
     }

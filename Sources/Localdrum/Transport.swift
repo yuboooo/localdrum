@@ -13,6 +13,7 @@ struct Transport: View {
     var isTakeChart = false
     @State private var peaks: [Float] = []
     @State private var showMix = false
+    @State private var showTempo = false
 
     var body: some View {
         let p = model.chartPlayer!
@@ -35,6 +36,11 @@ struct Transport: View {
         .onChange(of: chart.notes) { p.load(song: song, chart: chart, folder: folder, kit: model.settings.kit, line: line, isTakeChart: isTakeChart) }
         .onChange(of: isTakeChart) { p.load(song: song, chart: chart, folder: folder, kit: model.settings.kit, line: line, isTakeChart: isTakeChart) }
         .onChange(of: line) { p.load(song: song, chart: chart, folder: folder, kit: model.settings.kit, line: line, isTakeChart: isTakeChart) }
+        .sheet(isPresented: $showTempo) {
+            if let bpm = ChartPlayer.baseTempo(for: song) {
+                TempoEditor(baseTempo: bpm, player: p)
+            }
+        }
         .task(id: song.id) { peaks = await Self.waveform(folder.recordingFile, bins: 1600) }
         .onKeyPress(.leftArrow) { step(-1); return .handled }
         .onKeyPress(.rightArrow) { step(1); return .handled }
@@ -80,16 +86,27 @@ struct Transport: View {
                 Spacer()
                 LoopControl(song: song, player: p)
                 Menu {
-                    Picker("Speed", selection: $player.speed) {
-                        ForEach([0.5, 0.6, 0.7, 0.8, 0.85, 0.9, 1.0], id: \.self) { Text("\(Int($0 * 100))%").tag($0) }
+                    Button("Set Tempo…") { showTempo = true }
+                        .disabled(ChartPlayer.baseTempo(for: song) == nil)
+                    Divider()
+                    ForEach([50, 60, 70, 80, 85, 90, 100], id: \.self) { percent in
+                        let rate = Double(percent) / 100
+                        Button { p.speed = rate } label: {
+                            if abs(p.speed - rate) < 1e-9 {
+                                Label("\(percent)%", systemImage: "checkmark")
+                            } else {
+                                Text("\(percent)%")
+                            }
+                        }
                     }
-                    .pickerStyle(.inline)
                 } label: {
-                    if compact { Text("\(Int(p.speed * 100))%") } else { Label("\(Int(p.speed * 100))%", systemImage: "speedometer") }
+                    let percent = (p.playbackSpeed(for: song) * 100).formatted(.number.precision(.fractionLength(0...2)))
+                    if compact { Text("\(percent)%") } else { Label("\(percent)%", systemImage: "speedometer") }
                 }
                     .menuStyle(.button)
                     .fixedSize()
-                    .help("Speed — the song keeps its pitch")
+                    .disabled(p.isRecording || p.followsMusicApp)
+                    .help("Playback speed — the song keeps its pitch")
                 Button { showMix.toggle() } label: { Image(systemName: "slider.vertical.3") }
                     .help("Levels")
                     .popover(isPresented: $showMix) { MixPopover(folder: folder) }
@@ -136,6 +153,54 @@ struct Transport: View {
             let m = out.max() ?? 1
             return m > 0 ? out.map { $0 / m } : out
         }.value
+    }
+}
+
+private struct TempoEditor: View {
+    @Environment(\.dismiss) private var dismiss
+    @FocusState private var focused: Bool
+    @State private var tempo = ""
+    let baseTempo: Double
+    let player: ChartPlayer
+
+    private var rate: Double? {
+        guard let bpm = try? Double(tempo, format: .number, lenient: false) else { return nil }
+        let rate = bpm / baseTempo
+        return ChartPlayer.speedRange.contains(rate) ? rate : nil
+    }
+
+    var body: some View {
+        let minBPM = (baseTempo * ChartPlayer.speedRange.lowerBound)
+            .formatted(.number.precision(.fractionLength(2)).rounded(rule: .up))
+        let maxBPM = (baseTempo * ChartPlayer.speedRange.upperBound)
+            .formatted(.number.precision(.fractionLength(2)).rounded(rule: .down))
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Playback Tempo").font(.headline)
+            HStack {
+                TextField("Tempo in BPM", text: $tempo)
+                    .labelsHidden()
+                    .focused($focused)
+                Text("BPM")
+            }
+            Text("\(minBPM)–\(maxBPM) BPM").font(.caption).foregroundStyle(.secondary)
+            HStack {
+                Spacer()
+                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Set Tempo") {
+                    guard let rate else { return }
+                    player.speed = rate
+                    dismiss()
+                }
+                .keyboardShortcut(.defaultAction)
+                .disabled(rate == nil || player.isRecording || player.followsMusicApp)
+            }
+        }
+        .padding(20)
+        .frame(width: 260)
+        .onAppear {
+            tempo = (baseTempo * player.speed).formatted(.number.precision(.fractionLength(0...2)))
+            focused = true
+        }
     }
 }
 

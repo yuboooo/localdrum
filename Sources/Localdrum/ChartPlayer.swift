@@ -20,7 +20,26 @@ final class ChartPlayer {
     /// following the music app instead of playing the recording
     private(set) var followsMusicApp = false
     var sound: Sound = .mac { didSet { if oldValue != sound { restart() } } }
-    var speed = 1.0 { didSet { if oldValue != speed { restart() } } }
+    static let speedRange = 0.25...2.0
+    private var playbackRate = 1.0
+    var speed: Double {
+        get { playbackRate }
+        set {
+            guard !isRecording, !followsMusicApp, Self.speedRange.contains(newValue), newValue != playbackRate else { return }
+            let from = position
+            playbackRate = newValue
+            if isPlaying { start(at: from, followMusicApp: false) }
+        }
+    }
+
+    func playbackSpeed(for song: Song) -> Double {
+        songID == song.id && !followsMusicApp ? speed : 1
+    }
+
+    static func baseTempo(for song: Song) -> Double? {
+        guard let bpm = song.tempos?.first?.bpm ?? song.bpm, bpm.isFinite, bpm > 0 else { return nil }
+        return bpm
+    }
     private(set) var loop: ClosedRange<Double>?
     /// What you hear: four tracks, each on or off with its own level (like a stem player).
     /// - music: the song without its drums (or the whole song, if it hasn't been split)

@@ -13,6 +13,7 @@
 - `localdrum` CLI (list / analyze / export); localcut hand-off files
 - Songs: what Spotify plays; takes on song time; chart versions from your takes with per-bar accept / reject,
   revert; trouble spots; looped exercises (speed, hands / feet), scored per pass
+- Song playback speed presets and direct BPM entry, with adjusted tempo in the Mac song header and notation
 - Recordings complete only without gaps; record missing parts; chart again as a new version (look, compare, use)
 - Complete charts: heading, key, dynamics (accents, ghost notes), repeat counts, multi-bar rests, section marks;
   PDF (paginated) and MusicXML export

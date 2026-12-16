@@ -213,7 +213,11 @@ struct SongView: View {
             Text(d.song.title).font(.largeTitle.weight(.semibold))
             HStack(spacing: 14) {
                 Label(d.song.artist, systemImage: "person")
-                if let bpm = d.song.tempos?.first?.bpm ?? d.song.bpm { Label("\(Int(bpm.rounded())) BPM", systemImage: "metronome") }
+                if let bpm = ChartPlayer.baseTempo(for: d.song) {
+                    let speed = model.chartPlayer?.playbackSpeed(for: d.song) ?? 1
+                    let tempo = (bpm * speed).formatted(.number.precision(.fractionLength(0...2)))
+                    Label("\(tempo) BPM", systemImage: "metronome")
+                }
                 Label("\(d.song.barCount) bars", systemImage: "square.grid.4x3.fill")
                 if model.nowPlaying?.id == d.song.id {
                     Label("Playing now", systemImage: "music.note").foregroundStyle(.tint)
@@ -437,11 +441,13 @@ struct SongView: View {
             if let chart = d.chart { Transport(song: song, chart: chart, folder: folder, line: line, isTakeChart: d.takeName != nil) }
             if style == "notation", let chart = d.chart {
                 let player = model.chartPlayer!
+                let speed = player.playbackSpeed(for: song)
                 NotationView(bars: NotationView.bars(chart: chart, song: song, pending: pendingBars, trouble: troubleBars,
                                                      differs: line == .mine && preview == nil ? Self.differingBars(chart, d.songChart, bars: map) : [],
-                                                     against: preview != nil && d.chart?.version != d.inUse?.version ? d.inUse : nil),
+                                                     against: preview != nil && d.chart?.version != d.inUse?.version ? d.inUse : nil,
+                                                     speed: speed),
                              beatsPerBar: bpb,
-                             info: NotationView.info(song: song, transcriber: credit),
+                             info: NotationView.info(song: song, transcriber: credit, speed: speed),
                              sections: ScoreMarks.sections(chart, bars: map, barCount: song.barCount),
                              selected: selectedBar,
                              showTroubleHighlights: showTroubleHighlights,
